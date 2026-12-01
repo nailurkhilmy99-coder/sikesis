@@ -1,0 +1,2539 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIKESIS — SMP Sunan Ampel Poncokusumo</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- SheetJS CDN untuk Import & Download Template Excel -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- ========================================================
+       FIREBASE MODULAR SDK (CLOUDFIRESTORE & AUTHENTICATION)
+       Sistem Penyimpanan Presensi Realtime (<300ms)
+       ======================================================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { 
+      getFirestore, 
+      collection, 
+      doc, 
+      setDoc, 
+      onSnapshot 
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCfpR53lb_ctT0wB0VkLorCB2fJGmoK8JQ",
+      authDomain: "sikesis-smp-poncokusumo.firebaseapp.com",
+      projectId: "sikesis-smp-poncokusumo",
+      storageBucket: "sikesis-smp-poncokusumo.firebasestorage.app",
+      messagingSenderId: "846096320876",
+      appId: "1:846096320876:web:c674075c3a27cae8a78b49"
+    };
+
+    window.appId = 'sikesis-smp-poncokusumo';
+    window.isCloudActive = false;
+
+    try {
+      const app = initializeApp(FIREBASE_CONFIG);
+      window.cloudDb = getFirestore(app);
+      window.cloudAuth = getAuth(app);
+
+      const initAuth = async () => {
+        try {
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(window.cloudAuth, __initial_auth_token);
+          } else {
+            await signInAnonymously(window.cloudAuth);
+          }
+          window.cloudUser = window.cloudAuth.currentUser;
+          window.isCloudActive = true;
+          window.listenCloudAttendance();
+          updateCloudStatusUI();
+        } catch (authErr) {
+          console.warn("Autentikasi Firebase:", authErr);
+        }
+      };
+
+      initAuth();
+    } catch (err) {
+      console.warn("Inisialisasi Firebase SDK:", err);
+    }
+
+    window.listenCloudAttendance = function() {
+      if (!window.cloudDb || !window.cloudAuth?.currentUser) return;
+      try {
+        const attCol = collection(window.cloudDb, 'artifacts', window.appId, 'public', 'data', 'attendance');
+        onSnapshot(attCol, (snapshot) => {
+          let hasNewData = false;
+          snapshot.forEach(docSnap => {
+            const data = docSnap.data();
+            if (data && data.studentId && data.date) {
+              const idx = AppState.db.attendance.findIndex(a => a.studentId === data.studentId && a.date === data.date);
+              if (idx >= 0) {
+                AppState.db.attendance[idx] = data;
+              } else {
+                AppState.db.attendance.push(data);
+              }
+              hasNewData = true;
+            }
+          });
+
+          if (hasNewData && AppState.currentUser) {
+            saveDbToLocalStorage();
+            renderApp();
+          }
+        }, (err) => {
+          console.error("Firestore listener error:", err);
+        });
+      } catch (e) {
+        console.error("Listener error:", e);
+      }
+    };
+
+    window.saveAttendanceToCloud = async function(records) {
+      if (!window.cloudDb || !window.cloudAuth?.currentUser) return false;
+      try {
+        const promises = records.map(rec => {
+          const docId = `${rec.studentId}_${rec.date}`;
+          const docRef = doc(window.cloudDb, 'artifacts', window.appId, 'public', 'data', 'attendance', docId);
+          return setDoc(docRef, {
+            ...rec,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        });
+        await Promise.all(promises);
+        return true;
+      } catch (err) {
+        console.error("Simpan ke Firestore gagal:", err);
+        return false;
+      }
+    };
+
+    function updateCloudStatusUI() {
+      const badge = document.getElementById('cloud-status-badge');
+      if (badge) {
+        badge.className = 'px-2.5 py-1 bg-emerald-100 text-emerald-800 font-bold text-xs rounded-full border border-emerald-300 flex items-center gap-1';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> ⚡ Cloud Realtime';
+      }
+    }
+  </script>
+
+  <style id="dynamic-print-style">
+    @page {
+      size: A4 portrait;
+      margin: 12mm 15mm;
+    }
+  </style>
+  <style>
+    @media print {
+      body {
+        background: white !important;
+        color: black !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body * {
+        visibility: hidden !important;
+      }
+      #printable-area, #printable-area * {
+        visibility: visible !important;
+      }
+      #printable-area {
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        display: block !important;
+        background: white !important;
+        color: black !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.18s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen">
+  <div id="app-root"></div>
+  <div id="printable-area" class="hidden"></div>
+
+  <script>
+    function getLocalDateString(d = new Date()) {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    }
+
+    const AppState = {
+      currentUser: null,
+      currentView: 'dashboard',
+      isSyncing: false,
+      db: {
+        settings: {
+          schoolName: 'SMP Sunan Ampel Poncokusumo',
+          academicYear: '2026/2027',
+          semester: 'Ganjil',
+          schoolLogoUrl: 'https://i.ibb.co.com/8nyDsRKz/LOGO-RESMI-SMP-SUNAN-AMPEL-NEW.png',
+          wakaKesiswaanName: 'Ibu Alfi Shofia Jawahiroh, S.Pd',
+          wakaKesiswaanNip: '-',
+          headmasterName: 'Drs. H. Mulyadi, M.Pd.',
+          headmasterNip: '19681120 199403 1 003',
+          attentionThresholdAlpha: 3,
+          priorityThresholdTotal: 5
+        },
+        users: [
+          { id: 'u-admin1', username: 'admin', password: 'admin', fullName: 'Super Admin', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
+          { id: 'u-admin2', username: 'waka', password: 'waka', fullName: 'Ibu Alfi Shofia Jawahiroh, S.Pd', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
+          { id: 'u-7a', username: 'wali7a', password: 'wali7a', fullName: 'Ibu Zakiyatun Nafsiyah, S.Pd', role: 'wali_kelas', assignedClass: '7A', status: 'Aktif' },
+          { id: 'u-7b', username: 'wali7b', password: 'wali7b', fullName: 'Ibu Lutfi Laila Idha Akmal, S.Pd', role: 'wali_kelas', assignedClass: '7B', status: 'Aktif' },
+          { id: 'u-7c', username: 'wali7c', password: 'wali7c', fullName: 'Bapak gibran Haykal Fadli, S.Pd', role: 'wali_kelas', assignedClass: '7C', status: 'Aktif' },
+          { id: 'u-7d', username: 'wali7d', password: 'wali7d', fullName: 'Ibu Fauziah, S.Pd', role: 'wali_kelas', assignedClass: '7D', status: 'Aktif' },
+          { id: 'u-7e', username: 'wali7e', password: 'wali7e', fullName: 'Ibu Febiya Anjani Putri, S.Pd', role: 'wali_kelas', assignedClass: '7E', status: 'Aktif' },
+          { id: 'u-7f', username: 'wali7f', password: 'wali7f', fullName: 'Bapak Dani Sanaya Majdi, S.Hum', role: 'wali_kelas', assignedClass: '7F', status: 'Aktif' },
+          { id: 'u-8a', username: 'wali8a', password: 'wali8a', fullName: 'Bapak Wahyu Saputra, S.Pd', role: 'wali_kelas', assignedClass: '8A', status: 'Aktif' },
+          { id: 'u-8b', username: 'wali8b', password: 'wali8b', fullName: 'Bapak M. Sholeh', role: 'wali_kelas', assignedClass: '8B', status: 'Aktif' },
+          { id: 'u-8c', username: 'wali8c', password: 'wali8c', fullName: 'Ibu Nurul Ma\'rifa, S.Pd', role: 'wali_kelas', assignedClass: '8C', status: 'Aktif' },
+          { id: 'u-8d', username: 'wali8d', password: 'wali8d', fullName: 'Ibu Dini Amalia Wardani, S.Pd', role: 'wali_kelas', assignedClass: '8D', status: 'Aktif' },
+          { id: 'u-8e', username: 'wali8e', password: 'wali8e', fullName: 'Ibu Marlianah, S.Ag', role: 'wali_kelas', assignedClass: '8E', status: 'Aktif' },
+          { id: 'u-8f', username: 'wali8f', password: 'wali8f', fullName: 'Bapak Abdus Shomad, S.Pd', role: 'wali_kelas', assignedClass: '8F', status: 'Aktif' },
+          { id: 'u-9a', username: 'wali9a', password: 'wali9a', fullName: 'Bapak Nailur Rifat Al Khilmy', role: 'wali_kelas', assignedClass: '9A', status: 'Aktif' },
+          { id: 'u-9b', username: 'wali9b', password: 'wali9b', fullName: 'Bapak Zafrulloh Azmi Aziz, S.Pd', role: 'wali_kelas', assignedClass: '9B', status: 'Aktif' },
+          { id: 'u-9c', username: 'wali9c', password: 'wali9c', fullName: 'Bapak Idris Habibi', role: 'wali_kelas', assignedClass: '9C', status: 'Aktif' },
+          { id: 'u-9d', username: 'wali9d', password: 'wali9d', fullName: 'Ibu Siti Zakiyah, S.Pd', role: 'wali_kelas', assignedClass: '9D', status: 'Aktif' },
+          { id: 'u-9e', username: 'wali9e', password: 'wali9e', fullName: 'Ibu Lutfi Nurikha, S.Pd', role: 'wali_kelas', assignedClass: '9E', status: 'Aktif' }
+        ],
+        teachers: [],
+        classes: [
+          { id: '7A', name: 'Kelas 7A', grade: '7', teacherName: 'Ibu Zakiyatun Nafsiyah, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '7B', name: 'Kelas 7B', grade: '7', teacherName: 'Ibu Lutfi Laila Idha Akmal, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '7C', name: 'Kelas 7C', grade: '7', teacherName: 'Bapak gibran Haykal Fadli, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '7D', name: 'Kelas 7D', grade: '7', teacherName: 'Ibu Fauziah, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '7E', name: 'Kelas 7E', grade: '7', teacherName: 'Ibu Febiya Anjani Putri, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '7F', name: 'Kelas 7F', grade: '7', teacherName: 'Bapak Dani Sanaya Majdi, S.Hum', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8A', name: 'Kelas 8A', grade: '8', teacherName: 'Bapak Wahyu Saputra, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8B', name: 'Kelas 8B', grade: '8', teacherName: 'Bapak M. Sholeh', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8C', name: 'Kelas 8C', grade: '8', teacherName: 'Ibu Nurul Ma\'rifa, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8D', name: 'Kelas 8D', grade: '8', teacherName: 'Ibu Dini Amalia Wardani, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8E', name: 'Kelas 8E', grade: '8', teacherName: 'Ibu Marlianah, S.Ag', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '8F', name: 'Kelas 8F', grade: '8', teacherName: 'Bapak Abdus Shomad, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '9A', name: 'Kelas 9A', grade: '9', teacherName: 'Bapak Nailur Rifat Al Khilmy', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '9B', name: 'Kelas 9B', grade: '9', teacherName: 'Bapak Zafrulloh Azmi Aziz, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '9C', name: 'Kelas 9C', grade: '9', teacherName: 'Bapak Idris Habibi', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '9D', name: 'Kelas 9D', grade: '9', teacherName: 'Ibu Siti Zakiyah, S.Pd', academicYear: '2026/2027', status: 'Aktif' },
+          { id: '9E', name: 'Kelas 9E', grade: '9', teacherName: 'Ibu Lutfi Nurikha, S.Pd', academicYear: '2026/2027', status: 'Aktif' }
+        ],
+        students: [],
+        attendance: [],
+        logs: []
+      },
+      filters: {
+        rekapClass: 'SEMUA',
+        rekapMonth: 'CURRENT',
+        rekapViewMode: 'matrix',
+        historyDate: '',
+        historyClass: 'SEMUA',
+        inputDate: getLocalDateString(),
+        inputClass: '',
+        printClass: '',
+        printMonth: 'ALL',
+        auditClass: '7A',
+        dashAbsentStatus: 'ALL',
+        dashAbsentClass: 'SEMUA',
+        logsDate: getLocalDateString()
+      },
+      chartInstance: null
+    };
+
+    const DB_CACHE_KEY = 'sikesis_cache_final';
+    const SESSION_KEY = 'sikesis_user_session';
+
+    function cleanStr(val) {
+      if (val === null || val === undefined) return '';
+      return String(val).trim();
+    }
+
+    function setPrintPageOrientation(orientation = 'portrait', margin = '12mm 15mm') {
+      const styleEl = document.getElementById('dynamic-print-style');
+      if (styleEl) {
+        styleEl.textContent = `@page { size: A4 ${orientation}; margin: ${margin}; }`;
+      }
+    }
+
+    function showToast(message, type = 'success') {
+      const existing = document.getElementById('toast-notification');
+      if (existing) existing.remove();
+
+      const toast = document.createElement('div');
+      toast.id = 'toast-notification';
+      let bgColor = 'bg-blue-600';
+      if (type === 'error') bgColor = 'bg-red-600';
+      if (type === 'warning' || type === 'info') bgColor = 'bg-amber-600';
+      
+      toast.className = `fixed bottom-5 right-5 ${bgColor} text-white px-5 py-3 rounded-lg shadow-xl z-50 text-sm font-medium flex items-center gap-2 transition-all transform duration-300 animate-fade-in`;
+      toast.innerHTML = `<span>${message}</span>`;
+      document.body.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    function showConfirmModal(title, message, onConfirm) {
+      const modal = document.createElement('div');
+      modal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4';
+      modal.innerHTML = `
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl animate-fade-in">
+          <h3 class="text-lg font-bold text-slate-800 mb-2">${title}</h3>
+          <p class="text-sm text-slate-600 mb-6">${message}</p>
+          <div class="flex justify-end gap-3">
+            <button id="cancel-modal-btn" class="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-100 text-sm font-medium transition">Batal</button>
+            <button id="confirm-modal-btn" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-medium transition">Ya, Lanjutkan</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      modal.querySelector('#cancel-modal-btn').onclick = () => modal.remove();
+      modal.querySelector('#confirm-modal-btn').onclick = () => {
+        modal.remove();
+        onConfirm();
+      };
+    }
+
+    function renderLogoHtml(extraClass = 'w-10 h-10') {
+      const logoUrl = cleanStr(AppState.db.settings.schoolLogoUrl);
+      if (logoUrl) {
+        return `
+          <div class="relative flex items-center justify-center">
+            <img src="${logoUrl}" alt="Logo Sekolah" class="${extraClass} object-contain rounded" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');" />
+            <div class="hidden ${extraClass} bg-blue-700 rounded-lg flex items-center justify-center text-white font-bold text-xs">SMP</div>
+          </div>
+        `;
+      }
+      return `
+        <div class="${extraClass} bg-blue-600 text-white rounded-lg flex items-center justify-center font-bold text-xs shadow-md">
+          SMP
+        </div>
+      `;
+    }
+
+    function saveSession(user) {
+      try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify({
+          username: user.username,
+          password: user.password
+        }));
+      } catch (e) {
+        console.warn('Gagal menyimpan sesi:', e);
+      }
+    }
+
+    function clearSession() {
+      try {
+        localStorage.removeItem(SESSION_KEY);
+      } catch (e) {
+        console.warn('Gagal menghapus sesi:', e);
+      }
+    }
+
+    function checkSavedSession() {
+      try {
+        const saved = localStorage.getItem(SESSION_KEY);
+        if (!saved) return false;
+        const creds = JSON.parse(saved);
+        if (!creds || !creds.username || !creds.password) return false;
+
+        const foundUser = AppState.db.users.find(u => {
+          return cleanStr(u.username).toLowerCase() === cleanStr(creds.username).toLowerCase() &&
+                 cleanStr(u.password) === creds.password &&
+                 u.status === 'Aktif';
+        });
+
+        if (foundUser) {
+          AppState.currentUser = foundUser;
+          return true;
+        }
+      } catch (e) {
+        console.warn('Gagal verifikasi sesi:', e);
+      }
+      return false;
+    }
+
+    function saveDbToLocalStorage() {
+      try {
+        localStorage.setItem(DB_CACHE_KEY, JSON.stringify({
+          timestamp: Date.now(),
+          db: AppState.db
+        }));
+      } catch (e) {
+        console.warn("Storage penuh:", e);
+      }
+    }
+
+    function loadDbFromLocalStorage() {
+      try {
+        const cached = localStorage.getItem(DB_CACHE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.db) {
+            AppState.db = { ...AppState.db, ...parsed.db };
+            return true;
+          }
+        }
+      } catch (e) {
+        console.warn("Gagal baca cache:", e);
+      }
+      return false;
+    }
+
+    /**
+     * ULTRA-FAST LOADING (STALE-WHILE-REVALIDATE)
+     * Langsung render instan dalam <150ms dari data lokal, lalu background sync.
+     */
+    function loadInitialData() {
+      const hasLocalCache = loadDbFromLocalStorage();
+      checkSavedSession();
+      renderApp();
+
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        AppState.isSyncing = true;
+        updateSyncIndicator();
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            AppState.isSyncing = false;
+            updateSyncIndicator();
+            if (res && res.success) {
+              AppState.db = res.data;
+              saveDbToLocalStorage();
+              checkSavedSession();
+              renderApp();
+            } else if (!hasLocalCache) {
+              showToast(res ? res.error : 'Gagal memuat data dari spreadsheet', 'error');
+            }
+          })
+          .withFailureHandler((err) => {
+            AppState.isSyncing = false;
+            updateSyncIndicator();
+            console.warn('Background sync off:', err.message);
+          })
+          .getInitialData();
+      }
+    }
+
+    function updateSyncIndicator() {
+      const syncEl = document.getElementById('sync-indicator');
+      if (syncEl) {
+        if (AppState.isSyncing) {
+          syncEl.classList.remove('hidden');
+        } else {
+          syncEl.classList.add('hidden');
+        }
+      }
+    }
+
+    function handleLogin(event) {
+      event.preventDefault();
+      const usernameInput = cleanStr(document.getElementById('login-username').value).toLowerCase();
+      const passwordInput = cleanStr(document.getElementById('login-password').value);
+
+      if (!usernameInput || !passwordInput) {
+        showToast('Username dan password wajib diisi!', 'error');
+        return;
+      }
+
+      const foundUser = AppState.db.users.find(u => {
+        const dbUsername = cleanStr(u.username).toLowerCase();
+        const dbPassword = cleanStr(u.password);
+        return dbUsername === usernameInput && dbPassword === passwordInput && u.status === 'Aktif';
+      });
+
+      if (foundUser) {
+        AppState.currentUser = foundUser;
+        AppState.currentView = 'dashboard';
+        saveSession(foundUser);
+        showToast(`Selamat datang, ${foundUser.fullName}!`);
+        renderApp();
+      } else {
+        showToast('Username atau password salah!', 'error');
+      }
+    }
+
+    function handleLogout() {
+      clearSession();
+      AppState.currentUser = null;
+      AppState.currentView = 'login';
+      renderApp();
+      showToast('Anda telah keluar.');
+    }
+
+    function getMonthOptions(includeAll = true) {
+      const ay = AppState.db.settings.academicYear || '2026/2027';
+      const sem = AppState.db.settings.semester || 'Ganjil';
+      
+      const years = ay.split('/').map(y => parseInt(cleanStr(y)));
+      const y1 = (!isNaN(years[0]) && years[0]) ? years[0] : 2026;
+      const y2 = (!isNaN(years[1]) && years[1]) ? years[1] : y1 + 1;
+
+      const opts = [];
+      if (includeAll) {
+        opts.push({ value: 'ALL', label: `Semua Bulan (Semester ${sem} ${ay})` });
+      }
+
+      if (sem.toLowerCase() === 'ganjil') {
+        opts.push(
+          { value: `${y1}-07`, label: `Juli ${y1}` },
+          { value: `${y1}-08`, label: `Agustus ${y1}` },
+          { value: `${y1}-09`, label: `September ${y1}` },
+          { value: `${y1}-10`, label: `Oktober ${y1}` },
+          { value: `${y1}-11`, label: `November ${y1}` },
+          { value: `${y1}-12`, label: `Desember ${y1}` }
+        );
+      } else {
+        opts.push(
+          { value: `${y2}-01`, label: `Januari ${y2}` },
+          { value: `${y2}-02`, label: `Februari ${y2}` },
+          { value: `${y2}-03`, label: `Maret ${y2}` },
+          { value: `${y2}-04`, label: `April ${y2}` },
+          { value: `${y2}-05`, label: `Mei ${y2}` },
+          { value: `${y2}-06`, label: `Juni ${y2}` }
+        );
+      }
+      return opts;
+    }
+
+    function getDefaultSelectedMonth() {
+      const today = new Date();
+      const currentYear = today.getFullYear();
+      const currentMonth = String(today.getMonth() + 1).padStart(2, '0');
+      const currentKey = `${currentYear}-${currentMonth}`;
+
+      const months = getMonthOptions(false);
+      const exists = months.find(m => m.value === currentKey);
+      return exists ? currentKey : (months[0] ? months[0].value : '2026-07');
+    }
+
+    function getMissingAttendanceSummary(classId) {
+      if (!classId || classId === 'SEMUA') return [];
+
+      const ay = AppState.db.settings.academicYear || '2026/2027';
+      const sem = AppState.db.settings.semester || 'Ganjil';
+      
+      const years = ay.split('/').map(y => parseInt(cleanStr(y)));
+      const y1 = (!isNaN(years[0]) && years[0]) ? years[0] : 2026;
+      const y2 = (!isNaN(years[1]) && years[1]) ? years[1] : y1 + 1;
+
+      const today = new Date();
+      today.setHours(23, 59, 59, 999);
+
+      let monthConfigs = [];
+      if (sem.toLowerCase() === 'ganjil') {
+        monthConfigs = [
+          { year: y1, month: 7, name: `Juli ${y1}`, startDay: 20 },
+          { year: y1, month: 8, name: `Agustus ${y1}`, startDay: 1 },
+          { year: y1, month: 9, name: `September ${y1}`, startDay: 1 },
+          { year: y1, month: 10, name: `Oktober ${y1}`, startDay: 1 },
+          { year: y1, month: 11, name: `November ${y1}`, startDay: 1 },
+          { year: y1, month: 12, name: `Desember ${y1}`, startDay: 1 }
+        ];
+      } else {
+        monthConfigs = [
+          { year: y2, month: 1, name: `Januari ${y2}`, startDay: 2 },
+          { year: y2, month: 2, name: `Februari ${y2}`, startDay: 1 },
+          { year: y2, month: 3, name: `Maret ${y2}`, startDay: 1 },
+          { year: y2, month: 4, name: `April ${y2}`, startDay: 1 },
+          { year: y2, month: 5, name: `Mei ${y2}`, startDay: 1 },
+          { year: y2, month: 6, name: `Juni ${y2}`, startDay: 1 }
+        ];
+      }
+
+      const filledDatesSet = new Set(
+        AppState.db.attendance
+          .filter(a => String(a.classId).toUpperCase() === String(classId).toUpperCase())
+          .map(a => cleanStr(a.date))
+      );
+
+      const summaryList = [];
+
+      monthConfigs.forEach(mCfg => {
+        const daysInMonth = new Date(mCfg.year, mCfg.month, 0).getDate();
+        const startObj = new Date(mCfg.year, mCfg.month - 1, mCfg.startDay);
+        let endObj = new Date(mCfg.year, mCfg.month - 1, daysInMonth);
+
+        if (startObj > today) return;
+
+        if (endObj > today) {
+          endObj = new Date();
+        }
+
+        const missingDates = [];
+        let curr = new Date(startObj);
+
+        while (curr <= endObj) {
+          if (curr.getDay() !== 0) {
+            const yyyy = curr.getFullYear();
+            const mm = String(curr.getMonth() + 1).padStart(2, '0');
+            const dd = String(curr.getDate()).padStart(2, '0');
+            const dateStr = `${yyyy}-${mm}-${dd}`;
+
+            if (!filledDatesSet.has(dateStr)) {
+              missingDates.push({
+                dateStr,
+                displayDate: curr.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
+              });
+            }
+          }
+          curr.setDate(curr.getDate() + 1);
+        }
+
+        if (missingDates.length > 0) {
+          summaryList.push({
+            monthName: mCfg.name,
+            missingDates,
+            count: missingDates.length
+          });
+        }
+      });
+
+      return summaryList;
+    }
+
+    function goToFillAttendance(dateStr, classId) {
+      AppState.filters.inputDate = dateStr;
+      if (classId) AppState.filters.inputClass = classId;
+      changeView('input-kehadiran');
+    }
+
+    function renderApp() {
+      const root = document.getElementById('app-root');
+      if (!root) return;
+
+      if (!AppState.currentUser) {
+        root.innerHTML = renderLoginView();
+        return;
+      }
+
+      root.innerHTML = `
+        <div class="flex h-screen overflow-hidden bg-slate-100">
+          ${renderSidebar()}
+          <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+            ${renderHeader()}
+            <main class="flex-1 overflow-y-auto p-4 md:p-6 pb-20 md:pb-6">
+              ${renderMainContent()}
+            </main>
+          </div>
+        </div>
+      `;
+
+      if (AppState.currentView === 'dashboard') {
+        setTimeout(initDashboardChart, 50);
+      }
+    }
+
+    function renderLoginView() {
+      const schoolName = AppState.db.settings.schoolName || 'SMP Sunan Ampel Poncokusumo';
+      return `
+        <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-900 via-blue-800 to-indigo-950 p-4">
+          <div class="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full border border-blue-100 animate-fade-in">
+            <div class="text-center mb-8">
+              <div class="flex justify-center mb-3">
+                ${renderLogoHtml('w-16 h-16')}
+              </div>
+              <h1 class="text-2xl font-black tracking-tight text-blue-950">SIKESIS</h1>
+              <p class="text-xs font-semibold text-blue-600 uppercase tracking-widest mt-0.5">Sistem Rekapitulasi Kehadiran Siswa</p>
+              <p class="text-xs text-slate-500 font-medium mt-1">${schoolName}</p>
+            </div>
+
+            <form onsubmit="handleLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Username</label>
+                <input type="text" id="login-username" required placeholder="Masukkan username" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Password</label>
+                <input type="password" id="login-password" required placeholder="Masukkan password" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
+              </div>
+              <button type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 text-sm transition transform active:scale-98">
+                MASUK APLIKASI
+              </button>
+            </form>
+
+            <div class="mt-6 pt-4 border-t border-slate-200 text-center text-xs text-slate-400">
+              Tahun Ajaran ${AppState.db.settings.academicYear} &bull; Semester ${AppState.db.settings.semester}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSidebar() {
+      const user = AppState.currentUser;
+      const isAdmin = user.role === 'admin';
+      const userClass = isAdmin ? '7A' : (user.assignedClass || '7A');
+      const missingList = getMissingAttendanceSummary(userClass);
+      const totalMissingDays = missingList.reduce((acc, curr) => acc + curr.count, 0);
+
+      const navItem = (id, label, icon, badgeCount = 0) => {
+        const active = AppState.currentView === id;
+        const bg = active ? 'bg-blue-700 text-white font-semibold' : 'text-blue-100 hover:bg-blue-800/60 font-medium';
+        return `
+          <button onclick="changeView('${id}')" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs md:text-sm transition ${bg}">
+            <div class="flex items-center gap-3 truncate">
+              <span>${icon}</span>
+              <span class="truncate">${label}</span>
+            </div>
+            ${badgeCount > 0 ? `<span class="bg-rose-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm">${badgeCount}</span>` : ''}
+          </button>
+        `;
+      };
+
+      return `
+        <aside class="hidden md:flex md:w-64 flex-col bg-blue-900 text-white p-4 shadow-xl select-none">
+          <div class="flex items-center gap-3 px-2 py-3 border-b border-blue-800/80 mb-4">
+            ${renderLogoHtml('w-10 h-10')}
+            <div class="min-w-0">
+              <h2 class="text-base font-black tracking-tight leading-tight">SIKESIS</h2>
+              <p class="text-[10px] text-blue-200 truncate">${AppState.db.settings.schoolName}</p>
+            </div>
+          </div>
+
+          <div class="flex-1 overflow-y-auto space-y-1 pr-1">
+            <div class="text-[10px] font-bold text-blue-300/80 uppercase px-3 py-1">Menu Utama</div>
+            ${navItem('dashboard', 'Dashboard', '📊')}
+            ${navItem('input-kehadiran', 'Input Kehadiran', '✍️', totalMissingDays)}
+            ${navItem('riwayat', 'Riwayat Presensi', '📅')}
+            ${navItem('rekap-kelas', 'Rekap Per Kelas (Matriks)', '📋')}
+            ${navItem('rekap-ais', 'Rekap A/I/S', '⚠️')}
+            ${navItem('laporan', 'Laporan & Cetak', '🖨️')}
+
+            ${isAdmin ? `
+              <div class="text-[10px] font-bold text-blue-300/80 uppercase px-3 pt-3 pb-1">Data Master</div>
+              ${navItem('master-siswa', 'Data Siswa', '👨‍🎓')}
+              ${navItem('master-wali', 'Wali Kelas', '🧑‍🏫')}
+              ${navItem('master-users', 'Pengguna', '👤')}
+              ${navItem('master-kelas', 'Data 17 Kelas', '🏫')}
+              ${navItem('settings', 'Pengaturan & Logo', '⚙️')}
+              ${navItem('logs', 'Log Aktivitas', '📝')}
+            ` : ''}
+          </div>
+
+          <div class="pt-4 border-t border-blue-800">
+            <div class="px-3 py-2 bg-blue-950/60 rounded-xl mb-3">
+              <div class="text-xs font-bold truncate">${user.fullName}</div>
+              <div class="text-[10px] text-blue-300 uppercase">${isAdmin ? 'Admin / Waka' : 'Wali Kelas ' + user.assignedClass}</div>
+            </div>
+            <button onclick="handleLogout()" class="w-full py-2 bg-rose-600/90 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-2">
+              <span>Keluar</span> 🚪
+            </button>
+          </div>
+        </aside>
+      `;
+    }
+
+    function renderHeader() {
+      const user = AppState.currentUser;
+      return `
+        <header class="bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between shadow-sm">
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold text-blue-900 md:hidden text-lg">SIKESIS</span>
+            <span class="hidden md:inline-block px-2.5 py-1 bg-blue-50 text-blue-700 font-bold text-xs rounded-full border border-blue-200">
+              TA ${AppState.db.settings.academicYear} &bull; ${AppState.db.settings.semester}
+            </span>
+            <span id="cloud-status-badge" class="hidden sm:inline-flex px-2 py-0.5 ${window.isCloudActive ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-200'} text-[11px] font-semibold rounded-full border items-center gap-1">
+              ${window.isCloudActive ? '⚡ Cloud Realtime' : '💾 Mode Lokal'}
+            </span>
+            <span id="sync-indicator" class="hidden items-center gap-1.5 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-bold rounded-md animate-pulse">
+              <span>🔄 Sinkronisasi...</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span class="text-xs text-slate-600 hidden sm:inline">Masuk sebagai: <b>${user.fullName}</b></span>
+            <button onclick="changeView('input-kehadiran')" class="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-md shadow-blue-600/20 transition flex items-center gap-1.5">
+              <span>+ Absen Hari Ini</span>
+            </button>
+          </div>
+        </header>
+      `;
+    }
+
+    function changeView(viewId) {
+      AppState.currentView = viewId;
+      renderApp();
+    }
+
+    function renderMainContent() {
+      switch (AppState.currentView) {
+        case 'dashboard': return renderDashboardView();
+        case 'input-kehadiran': return renderInputKehadiranView();
+        case 'riwayat': return renderRiwayatView();
+        case 'rekap-kelas': return renderRekapKelasView();
+        case 'rekap-ais': return renderRekapAISView();
+        case 'laporan': return renderLaporanView();
+        case 'master-siswa': return renderMasterSiswaView();
+        case 'master-wali': return renderMasterWaliView();
+        case 'master-users': return renderMasterUsersView();
+        case 'master-kelas': return renderMasterKelasView();
+        case 'settings': return renderSettingsView();
+        case 'logs': return renderLogsView();
+        default: return `<div class="text-center py-10 text-slate-500">Halaman tidak ditemukan.</div>`;
+      }
+    }
+
+    function renderDashboardView() {
+      const user = AppState.currentUser;
+      const isAdmin = user.role === 'admin';
+      const targetClass = isAdmin ? (AppState.filters.auditClass || '7A') : (user.assignedClass || '7A');
+      
+      const today = getLocalDateString();
+      const todayAtt = AppState.db.attendance.filter(a => a.date === today);
+
+      const countH = todayAtt.filter(a => a.status === 'H').length;
+      const countA = todayAtt.filter(a => a.status === 'A').length;
+      const countI = todayAtt.filter(a => a.status === 'I').length;
+      const countS = todayAtt.filter(a => a.status === 'S').length;
+      const totalToday = countH + countA + countI + countS;
+      const pctHadir = totalToday > 0 ? ((countH / totalToday) * 100).toFixed(1) : 0;
+
+      const missingSummary = getMissingAttendanceSummary(targetClass);
+      const totalMissingCount = missingSummary.reduce((sum, item) => sum + item.count, 0);
+
+      const selectedAbsentStatus = AppState.filters.dashAbsentStatus || 'ALL';
+      const selectedAbsentClass = AppState.filters.dashAbsentClass || 'SEMUA';
+
+      const todayAbsents = todayAtt.filter(a => {
+        const isNotH = a.status !== 'H';
+        const matchStatus = (selectedAbsentStatus === 'ALL') || (a.status === selectedAbsentStatus);
+        const matchClass = (selectedAbsentClass === 'SEMUA') || (a.classId === selectedAbsentClass);
+        return isNotH && matchStatus && matchClass;
+      });
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-gradient-to-r from-blue-700 to-indigo-800 rounded-2xl p-6 text-white shadow-lg">
+            <h1 class="text-xl md:text-2xl font-black">Dashboard Rekapitulasi Presensi</h1>
+            <p class="text-xs md:text-sm text-blue-100 mt-1">${AppState.db.settings.schoolName} &bull; Tanggal Hari Ini: <b>${today}</b></p>
+          </div>
+
+          <div class="bg-white rounded-2xl border ${totalMissingCount > 0 ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200'} p-5 shadow-sm">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+              <div class="flex items-center gap-3">
+                <span class="text-2xl p-2 rounded-xl ${totalMissingCount > 0 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">
+                  ${totalMissingCount > 0 ? '⚠️' : '✅'}
+                </span>
+                <div>
+                  <h3 class="font-bold text-slate-800 text-base">Audit Presensi Bulan Terlewati</h3>
+                  <p class="text-xs text-slate-500">
+                    Mendeteksi tanggal efektif sekolah yang belum terisi presensinya di kelas <b>${targetClass}</b>.
+                  </p>
+                </div>
+              </div>
+
+              ${isAdmin ? `
+                <div class="flex items-center gap-2">
+                  <label class="text-xs font-bold text-slate-600">Pilih Kelas Audit:</label>
+                  <select onchange="AppState.filters.auditClass = this.value; renderApp();" class="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none">
+                    ${AppState.db.classes.map(c => `
+                      <option value="${c.id}" ${c.id === targetClass ? 'selected' : ''}>Kelas ${c.name}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              ` : ''}
+            </div>
+
+            ${totalMissingCount === 0 ? `
+              <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center gap-2">
+                <span>🎉</span>
+                <span>Luar biasa! Seluruh tanggal presensi efektif untuk kelas <b>${targetClass}</b> dari awal semester sampai hari ini sudah terisi dengan lengkap.</span>
+              </div>
+            ` : `
+              <div class="space-y-3">
+                <div class="p-3 bg-amber-100/70 border border-amber-300 rounded-xl text-amber-950 text-xs font-medium flex items-center justify-between">
+                  <span>Ditemukan total <b>${totalMissingCount} hari</b> presensi belum terisi di bulan-bulan terlewati:</span>
+                  <span class="px-2.5 py-0.5 bg-rose-600 text-white rounded-full font-bold text-[10px]">${totalMissingCount} Hari Terlewat</span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${missingSummary.map(m => `
+                    <div class="p-3.5 bg-white rounded-xl border border-amber-200 shadow-sm flex flex-col justify-between space-y-2">
+                      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span class="font-bold text-slate-800 text-xs">${m.monthName}</span>
+                        <span class="px-2 py-0.5 bg-amber-100 text-amber-800 font-extrabold text-[10px] rounded-md">${m.count} Hari</span>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5 py-1">
+                        ${m.missingDates.map(d => `
+                          <button onclick="goToFillAttendance('${d.dateStr}', '${targetClass}')" title="Klik untuk langsung mengisi presensi tanggal ${d.dateStr}" class="px-2 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white border border-amber-300 text-amber-900 rounded-lg text-[10px] font-bold transition flex items-center gap-1">
+                            <span>📅 ${d.displayDate}</span>
+                          </button>
+                        `).join('')}
+                      </div>
+                      <p class="text-[10px] text-slate-400 italic">Klik tanggal di atas untuk melengkapi data</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `}
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500">Siswa Hadir Hari Ini</div>
+              <div class="text-2xl font-black text-blue-600 mt-1">${countH}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500">Alpha (A)</div>
+              <div class="text-2xl font-black text-rose-600 mt-1">${countA}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500">Izin (I)</div>
+              <div class="text-2xl font-black text-amber-500 mt-1">${countI}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500">Sakit (S)</div>
+              <div class="text-2xl font-black text-indigo-500 mt-1">${countS}</div>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm col-span-2 lg:col-span-1">
+              <div class="text-xs font-semibold text-slate-500">% Kehadiran Hari Ini</div>
+              <div class="text-2xl font-black text-emerald-600 mt-1">${pctHadir}%</div>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xl">📢</span>
+                  <h3 class="text-base font-bold text-slate-800">Pemantauan Siswa Tidak Hadir Hari Ini (S, I, A)</h3>
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">Daftar siswa yang berstatus Sakit, Izin, atau Alpha pada tanggal <b>${today}</b>.</p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <select onchange="AppState.filters.dashAbsentStatus = this.value; renderApp();" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold outline-none">
+                  <option value="ALL" ${selectedAbsentStatus === 'ALL' ? 'selected' : ''}>Semua (A/I/S)</option>
+                  <option value="A" ${selectedAbsentStatus === 'A' ? 'selected' : ''}>Hanya Alpha (A)</option>
+                  <option value="I" ${selectedAbsentStatus === 'I' ? 'selected' : ''}>Hanya Izin (I)</option>
+                  <option value="S" ${selectedAbsentStatus === 'S' ? 'selected' : ''}>Hanya Sakit (S)</option>
+                </select>
+
+                ${isAdmin ? `
+                  <select onchange="AppState.filters.dashAbsentClass = this.value; renderApp();" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold outline-none">
+                    <option value="SEMUA" ${selectedAbsentClass === 'SEMUA' ? 'selected' : ''}>Semua Kelas</option>
+                    ${AppState.db.classes.map(c => `
+                      <option value="${c.id}" ${c.id === selectedAbsentClass ? 'selected' : ''}>Kelas ${c.name}</option>
+                    `).join('')}
+                  </select>
+                ` : ''}
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3 text-center w-12">No</th>
+                    <th class="px-4 py-3 w-28">NIS</th>
+                    <th class="px-4 py-3">Nama Siswa</th>
+                    <th class="px-4 py-3 text-center w-20">Kelas</th>
+                    <th class="px-4 py-3 text-center w-28">Status</th>
+                    <th class="px-4 py-3">Alasan / Keterangan</th>
+                    <th class="px-4 py-3">Wali Kelas / Penginput</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${todayAbsents.length === 0 ? `
+                    <tr>
+                      <td colspan="7" class="text-center py-8 text-emerald-600 font-semibold text-xs">
+                        🎉 Alhamdulillah! Tidak ada siswa yang tercatat Alpha, Izin, maupun Sakit untuk filter yang dipilih hari ini.
+                      </td>
+                    </tr>
+                  ` : todayAbsents.map((s, idx) => {
+                    let badgeBg = 'bg-rose-100 text-rose-700 border-rose-300';
+                    let labelStatus = 'ALPHA';
+                    if (s.status === 'I') {
+                      badgeBg = 'bg-amber-100 text-amber-800 border-amber-300';
+                      labelStatus = 'IZIN';
+                    } else if (s.status === 'S') {
+                      badgeBg = 'bg-indigo-100 text-indigo-800 border-indigo-300';
+                      labelStatus = 'SAKIT';
+                    }
+
+                    return `
+                      <tr class="hover:bg-slate-50 transition">
+                        <td class="px-4 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+                        <td class="px-4 py-2.5 text-xs font-mono font-medium">${s.nis}</td>
+                        <td class="px-4 py-2.5 font-bold text-slate-800">${s.name}</td>
+                        <td class="px-4 py-2.5 text-center font-bold text-blue-700">${s.classId}</td>
+                        <td class="px-4 py-2.5 text-center">
+                          <span class="px-2.5 py-0.5 border rounded-md text-[10px] font-black uppercase ${badgeBg}">
+                            ${labelStatus}
+                          </span>
+                        </td>
+                        <td class="px-4 py-2.5 text-xs text-slate-600">${s.note || '-'}</td>
+                        <td class="px-4 py-2.5 text-xs text-slate-600 font-medium">${s.inputBy || 'Wali Kelas'}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h3 class="text-sm font-bold text-slate-700 mb-4">Statistik Kehadiran 17 Rombel</h3>
+            <div class="h-64">
+              <canvas id="dashboardChart"></canvas>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initDashboardChart() {
+      const ctx = document.getElementById('dashboardChart');
+      if (!ctx) return;
+
+      if (AppState.chartInstance) {
+        AppState.chartInstance.destroy();
+      }
+
+      const classes = AppState.db.classes.map(c => c.id);
+      const dataHadir = classes.map(cls => {
+        return AppState.db.attendance.filter(a => a.classId === cls && a.status === 'H').length;
+      });
+      const dataAbsen = classes.map(cls => {
+        return AppState.db.attendance.filter(a => a.classId === cls && a.status !== 'H').length;
+      });
+
+      AppState.chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: classes,
+          datasets: [
+            { label: 'Hadir (H)', data: dataHadir, backgroundColor: '#2563eb' },
+            { label: 'Tidak Hadir (A/I/S)', data: dataAbsen, backgroundColor: '#ef4444' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+    }
+
+    function renderInputKehadiranView() {
+      const user = AppState.currentUser;
+      const isAdmin = user.role === 'admin';
+      const today = getLocalDateString();
+      const selectedDate = AppState.filters.inputDate || today;
+      const selectedClass = isAdmin ? (AppState.filters.inputClass || '7A') : user.assignedClass;
+
+      const activeStudents = AppState.db.students.filter(s => s.classId === selectedClass && s.status === 'Aktif');
+
+      const existingAttendance = AppState.db.attendance.filter(a => a.classId === selectedClass && a.date === selectedDate);
+      const isAlreadyFilled = existingAttendance.length > 0;
+      const attendanceMap = {};
+      existingAttendance.forEach(a => {
+        attendanceMap[a.studentId] = a;
+      });
+
+      const missingSummary = getMissingAttendanceSummary(selectedClass);
+      const totalMissingCount = missingSummary.reduce((sum, item) => sum + item.count, 0);
+
+      return `
+        <div class="space-y-4 max-w-5xl mx-auto">
+          ${totalMissingCount > 0 ? `
+            <div class="p-4 bg-amber-50 border border-amber-300 rounded-2xl space-y-2 shadow-sm animate-fade-in">
+              <div class="flex items-center justify-between text-amber-900 text-xs font-bold">
+                <span class="flex items-center gap-1.5">
+                  <span class="text-base">⚠️</span>
+                  <span>Perhatian: Ada ${totalMissingCount} tanggal presensi kelas ${selectedClass} yang belum terisi di bulan terlewati:</span>
+                </span>
+              </div>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                ${missingSummary.map(m => m.missingDates.map(d => `
+                  <button onclick="goToFillAttendance('${d.dateStr}', '${selectedClass}')" class="px-2 py-1 ${d.dateStr === selectedDate ? 'bg-amber-600 text-white font-bold' : 'bg-white text-amber-900 border border-amber-300'} rounded-lg text-[10px] hover:bg-amber-700 hover:text-white transition">
+                    ${m.monthName.split(' ')[0]}: ${d.displayDate}
+                  </button>
+                `).join('')).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${isAlreadyFilled ? `
+            <div class="p-4 bg-blue-50 border border-blue-300 rounded-2xl flex items-center gap-3 text-blue-900 text-xs font-medium shadow-sm animate-fade-in">
+              <span class="text-xl">ℹ️</span>
+              <div>
+                <span class="font-bold">Data Presensi Sudah Terisi!</span> Presensi kelas <b>${selectedClass}</b> untuk tanggal <b>${selectedDate}</b> sudah pernah diisi sebelumnya (${existingAttendance.length} siswa). Menyimpan ulang akan <b>memperbarui (update)</b> data tersimpan ini.
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">Form Input Kehadiran Harian</h2>
+              <p class="text-xs text-slate-500">Pilih tanggal dan kelas, lalu klik Simpan Kehadiran.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="markAllAttendance('H')" class="px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold hover:bg-blue-100 transition">
+                Tandai Semua Hadir (H)
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Tanggal Presensi</label>
+              <input type="date" id="input-date" value="${selectedDate}" onchange="handleDateChange(this.value)" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Kelas</label>
+              <select id="input-class" onchange="handleClassChange(this.value)" ${!isAdmin ? 'disabled' : ''} class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-slate-50 focus:ring-2 focus:ring-blue-600 outline-none">
+                ${AppState.db.classes.map(c => `
+                  <option value="${c.id}" ${c.id === selectedClass ? 'selected' : ''}>${c.name} (${c.id})</option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3 w-12 text-center">No</th>
+                    <th class="px-4 py-3 w-28">NIS</th>
+                    <th class="px-4 py-3">Nama Siswa</th>
+                    <th class="px-4 py-3 text-center w-64">Status Presensi</th>
+                    <th class="px-4 py-3 w-64">Keterangan</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100" id="attendance-table-body">
+                  ${activeStudents.length === 0 ? `
+                    <tr><td colspan="5" class="text-center py-8 text-slate-400 text-sm">Belum ada siswa aktif di kelas ini.</td></tr>
+                  ` : activeStudents.map((s, idx) => {
+                    const existingRecord = attendanceMap[s.id];
+                    const currentStatus = existingRecord ? existingRecord.status : 'H';
+                    const currentNote = existingRecord ? (existingRecord.note === '-' ? '' : existingRecord.note) : '';
+
+                    return `
+                      <tr class="hover:bg-slate-50 transition" data-student-id="${s.id}" data-nis="${s.nis}" data-name="${s.name}">
+                        <td class="px-4 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+                        <td class="px-4 py-2.5 text-xs font-mono font-medium">${s.nis}</td>
+                        <td class="px-4 py-2.5 text-sm font-semibold text-slate-800">${s.name}</td>
+                        <td class="px-4 py-2.5 text-center">
+                          <div class="inline-flex rounded-lg border border-slate-200 p-1 bg-slate-100 gap-1">
+                            <label class="px-2.5 py-1 text-xs font-bold rounded cursor-pointer transition has-[:checked]:bg-blue-600 has-[:checked]:text-white text-slate-700">
+                              <input type="radio" name="status-${s.id}" value="H" ${currentStatus === 'H' ? 'checked' : ''} class="hidden"> H
+                            </label>
+                            <label class="px-2.5 py-1 text-xs font-bold rounded cursor-pointer transition has-[:checked]:bg-rose-600 has-[:checked]:text-white text-slate-700">
+                              <input type="radio" name="status-${s.id}" value="A" ${currentStatus === 'A' ? 'checked' : ''} class="hidden"> A
+                            </label>
+                            <label class="px-2.5 py-1 text-xs font-bold rounded cursor-pointer transition has-[:checked]:bg-amber-500 has-[:checked]:text-white text-slate-700">
+                              <input type="radio" name="status-${s.id}" value="I" ${currentStatus === 'I' ? 'checked' : ''} class="hidden"> I
+                            </label>
+                            <label class="px-2.5 py-1 text-xs font-bold rounded cursor-pointer transition has-[:checked]:bg-indigo-600 has-[:checked]:text-white text-slate-700">
+                              <input type="radio" name="status-${s.id}" value="S" ${currentStatus === 'S' ? 'checked' : ''} class="hidden"> S
+                            </label>
+                          </div>
+                        </td>
+                        <td class="px-4 py-2.5">
+                          <input type="text" id="note-${s.id}" value="${currentNote}" placeholder="Keterangan (opsional)" class="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded text-xs" />
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button onclick="submitAttendanceBatch()" id="btn-save-attendance" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg shadow-blue-600/20 text-sm transition">
+                ${isAlreadyFilled ? 'PERBARUI KEHADIRAN' : 'SIMPAN KEHADIRAN'}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function handleDateChange(dateVal) {
+      AppState.filters.inputDate = dateVal;
+      AppState.filters.logsDate = dateVal;
+      const isAdmin = AppState.currentUser.role === 'admin';
+      const selectedClass = isAdmin ? (AppState.filters.inputClass || '7A') : AppState.currentUser.assignedClass;
+
+      const existing = AppState.db.attendance.filter(a => a.classId === selectedClass && a.date === dateVal);
+      if (existing.length > 0) {
+        showToast(`⚠️ Data presensi kelas ${selectedClass} tanggal ${dateVal} sudah pernah diisi (${existing.length} siswa).`, 'warning');
+      }
+      renderApp();
+    }
+
+    function handleClassChange(cls) {
+      AppState.filters.inputClass = cls;
+      const today = getLocalDateString();
+      const selectedDate = AppState.filters.inputDate || today;
+
+      const existing = AppState.db.attendance.filter(a => a.classId === cls && a.date === selectedDate);
+      if (existing.length > 0) {
+        showToast(`⚠️ Data presensi kelas ${cls} tanggal ${selectedDate} sudah pernah diisi (${existing.length} siswa).`, 'warning');
+      }
+      renderApp();
+    }
+
+    function markAllAttendance(status) {
+      const radios = document.querySelectorAll(`input[type="radio"][value="${status}"]`);
+      radios.forEach(r => r.checked = true);
+      showToast(`Semua siswa ditandai ${status}`);
+    }
+
+    function submitAttendanceBatch() {
+      const btn = document.getElementById('btn-save-attendance');
+      const dateVal = document.getElementById('input-date').value;
+      const classVal = document.getElementById('input-class').value;
+
+      if (!dateVal || !classVal) {
+        showToast('Tanggal dan Kelas wajib diisi!', 'error');
+        return;
+      }
+
+      const rows = document.querySelectorAll('#attendance-table-body tr[data-student-id]');
+      if (rows.length === 0) {
+        showToast('Tidak ada siswa untuk disimpan!', 'error');
+        return;
+      }
+
+      const records = [];
+      rows.forEach(tr => {
+        const studentId = tr.getAttribute('data-student-id');
+        const nis = tr.getAttribute('data-nis');
+        const name = tr.getAttribute('data-name');
+        const statusEl = tr.querySelector(`input[name="status-${studentId}"]:checked`);
+        const status = statusEl ? statusEl.value : 'H';
+        const noteEl = document.getElementById(`note-${studentId}`);
+        const note = noteEl ? noteEl.value : '-';
+
+        records.push({
+          studentId,
+          nis,
+          name,
+          date: dateVal,
+          classId: classVal,
+          status,
+          note,
+          academicYear: AppState.db.settings.academicYear,
+          semester: AppState.db.settings.semester,
+          inputBy: AppState.currentUser.fullName
+        });
+      });
+
+      btn.disabled = true;
+      btn.innerText = 'Menyimpan Presensi...';
+
+      if (window.cloudDb && window.cloudAuth?.currentUser) {
+        window.saveAttendanceToCloud(records).then(() => {
+          records.forEach(rec => {
+            const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+            if (idx >= 0) {
+              AppState.db.attendance[idx] = rec;
+            } else {
+              AppState.db.attendance.push(rec);
+            }
+          });
+          saveDbToLocalStorage();
+
+          if (typeof google !== 'undefined' && google.script && google.script.run) {
+            google.script.run.saveAttendanceBatch(records, AppState.currentUser.fullName, AppState.currentUser.role);
+          }
+
+          btn.disabled = false;
+          btn.innerText = 'SIMPAN KEHADIRAN';
+          showToast(`⚡ Presensi kelas ${classVal} tersimpan via Cloud!`);
+          renderApp();
+        }).catch(err => {
+          console.warn("Fallback Google Script:", err);
+          fallbackSave(records, btn, classVal);
+        });
+      } else {
+        fallbackSave(records, btn, classVal);
+      }
+    }
+
+    function fallbackSave(records, btn, classVal) {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(res => {
+            btn.disabled = false;
+            btn.innerText = 'SIMPAN KEHADIRAN';
+            if (res && res.success) {
+              showToast(res.message);
+              records.forEach(rec => {
+                const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+                if (idx >= 0) {
+                  AppState.db.attendance[idx] = rec;
+                } else {
+                  AppState.db.attendance.push(rec);
+                }
+              });
+              saveDbToLocalStorage();
+              renderApp();
+            } else {
+              showToast(res ? res.error : 'Gagal menyimpan', 'error');
+            }
+          })
+          .withFailureHandler(err => {
+            btn.disabled = false;
+            btn.innerText = 'SIMPAN KEHADIRAN';
+            showToast('Kesalahan server: ' + err.message, 'error');
+          })
+          .saveAttendanceBatch(records, AppState.currentUser.fullName, AppState.currentUser.role);
+      } else {
+        setTimeout(() => {
+          records.forEach(rec => {
+            const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+            if (idx >= 0) {
+              AppState.db.attendance[idx] = rec;
+            } else {
+              AppState.db.attendance.push(rec);
+            }
+          });
+          saveDbToLocalStorage();
+          btn.disabled = false;
+          btn.innerText = 'SIMPAN KEHADIRAN';
+          showToast('Kehadiran berhasil disimpan secara lokal!');
+          renderApp();
+        }, 300);
+      }
+    }
+
+    function renderRekapKelasView() {
+      const user = AppState.currentUser;
+      const isAdmin = user.role === 'admin';
+      const assignedClass = user.assignedClass || '7A';
+      const selectedClass = isAdmin ? (AppState.filters.rekapClass || assignedClass) : assignedClass;
+      
+      const monthOptions = getMonthOptions(true);
+      let selectedMonth = AppState.filters.rekapMonth;
+      if (selectedMonth === 'CURRENT' || !selectedMonth) {
+        selectedMonth = getDefaultSelectedMonth();
+        AppState.filters.rekapMonth = selectedMonth;
+      }
+
+      const viewMode = AppState.filters.rekapViewMode || 'matrix';
+      const students = AppState.db.students.filter(s => s.classId === selectedClass && s.status === 'Aktif');
+
+      let daysCount = 31;
+      let monthYearParts = [2026, 7];
+      let isSpecificMonth = selectedMonth !== 'ALL';
+
+      if (isSpecificMonth) {
+        const parts = selectedMonth.split('-');
+        monthYearParts = [parseInt(parts[0]), parseInt(parts[1])];
+        daysCount = new Date(monthYearParts[0], monthYearParts[1], 0).getDate();
+      }
+
+      const daysArray = [];
+      for (let d = 1; d <= daysCount; d++) {
+        let isSunday = false;
+        let dayName = '';
+        if (isSpecificMonth) {
+          const dateObj = new Date(monthYearParts[0], monthYearParts[1] - 1, d);
+          isSunday = (dateObj.getDay() === 0);
+          dayName = dateObj.toLocaleDateString('id-ID', { weekday: 'narrow' });
+        }
+        daysArray.push({ day: d, isSunday, dayName });
+      }
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-xl">📋</span>
+                <h2 class="text-lg font-bold text-slate-800">Rekapitulasi Kehadiran Kelas ${selectedClass}</h2>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">Tampilan matriks harian per tanggal sesuai jumlah hari dalam bulan & status H, S, I, A.</p>
+            </div>
+            
+            <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+              <div class="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button onclick="AppState.filters.rekapViewMode = 'matrix'; renderApp();" class="px-3 py-1 rounded-lg text-xs font-bold transition ${viewMode === 'matrix' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}">
+                  Matriks Harian (1-${daysCount})
+                </button>
+                <button onclick="AppState.filters.rekapViewMode = 'summary'; renderApp();" class="px-3 py-1 rounded-lg text-xs font-bold transition ${viewMode === 'summary' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}">
+                  Ringkasan Total
+                </button>
+              </div>
+
+              <div>
+                <select onchange="AppState.filters.rekapMonth = this.value; renderApp();" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold outline-none focus:bg-white focus:ring-2 focus:ring-blue-600">
+                  ${monthOptions.map(m => `
+                    <option value="${m.value}" ${m.value === selectedMonth ? 'selected' : ''}>${m.label}</option>
+                  `).join('')}
+                </select>
+              </div>
+
+              ${isAdmin ? `
+                <div>
+                  <select onchange="AppState.filters.rekapClass = this.value; renderApp();" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold outline-none focus:bg-white focus:ring-2 focus:ring-blue-600">
+                    ${AppState.db.classes.map(c => `
+                      <option value="${c.id}" ${c.id === selectedClass ? 'selected' : ''}>Kelas ${c.name}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              ` : `
+                <span class="px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-xl text-xs font-bold inline-block">Kelas ${selectedClass}</span>
+              `}
+
+              <button onclick="openPrintPreviewMonthlyLandscape('${selectedClass}', '${selectedMonth}')" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/20 transition flex items-center gap-1.5 ml-auto">
+                <span>🖨️ Cetak A4 Landscape</span>
+              </button>
+            </div>
+          </div>
+
+          ${viewMode === 'matrix' ? renderMatrixTableView(students, selectedClass, selectedMonth, daysArray, monthYearParts) : renderSummaryTableView(students, selectedMonth)}
+        </div>
+      `;
+    }
+
+    function renderMatrixTableView(students, classId, monthVal, daysArray, monthYearParts) {
+      if (monthVal === 'ALL') {
+        return `
+          <div class="bg-amber-50 border border-amber-200 p-6 rounded-2xl text-center">
+            <span class="text-2xl">💡</span>
+            <h4 class="font-bold text-amber-900 text-sm mt-1">Pilih Satu Bulan Tertentu</h4>
+            <p class="text-xs text-amber-700 mt-1 max-w-md mx-auto">
+              Mode Matriks Harian menampilkan tanggal 1 s.d. 30/31 secara presisi. Silakan pilih salah satu bulan di filter atas (misalnya: <b>Juli 2026</b>, <b>Agustus 2026</b>, dst).
+            </p>
+          </div>
+        `;
+      }
+
+      const yyyy = String(monthYearParts[0]);
+      const mm = String(monthYearParts[1]).padStart(2, '0');
+      const prefix = `${yyyy}-${mm}-`;
+
+      const attMap = {};
+      AppState.db.attendance.filter(a => a.classId === classId && a.date && a.date.startsWith(`${yyyy}-${mm}`)).forEach(a => {
+        attMap[`${a.studentId}_${a.date}`] = a;
+      });
+
+      const dailyTotals = daysArray.map(d => {
+        const dateStr = `${prefix}${String(d.day).padStart(2, '0')}`;
+        let h = 0, a = 0, i = 0, s = 0;
+        students.forEach(st => {
+          const rec = attMap[`${st.id}_${dateStr}`];
+          if (rec) {
+            if (rec.status === 'H') h++;
+            else if (rec.status === 'A') a++;
+            else if (rec.status === 'I') i++;
+            else if (rec.status === 'S') s++;
+          }
+        });
+        return { h, a, i, s, total: h + a + i + s };
+      });
+
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
+                <tr>
+                  <th class="p-2 border-r border-slate-300 text-center w-8" rowspan="2">No</th>
+                  <th class="p-2 border-r border-slate-300 w-20" rowspan="2">NIS</th>
+                  <th class="p-2 border-r border-slate-300 min-w-[150px]" rowspan="2">Nama Siswa</th>
+                  <th class="p-1 border-b border-slate-300 text-center font-bold" colspan="${daysArray.length}">
+                    Tanggal Pelaksanaan Presensi Harian
+                  </th>
+                  <th class="p-1 border-l border-b border-slate-300 text-center font-bold" colspan="4">Total</th>
+                  <th class="p-2 border-l border-slate-300 text-center w-14" rowspan="2">% Hadir</th>
+                </tr>
+                <tr class="bg-slate-50 text-[10px]">
+                  ${daysArray.map(d => `
+                    <th class="p-1 border-r border-slate-200 text-center font-bold w-6 ${d.isSunday ? 'bg-rose-100 text-rose-700' : ''}">
+                      <div>${d.day}</div>
+                      <div class="text-[8px] font-normal opacity-75">${d.dayName}</div>
+                    </th>
+                  `).join('')}
+                  <th class="p-1 border-r border-slate-200 text-center font-bold text-blue-700 bg-blue-50 w-7">H</th>
+                  <th class="p-1 border-r border-slate-200 text-center font-bold text-rose-700 bg-rose-50 w-7">A</th>
+                  <th class="p-1 border-r border-slate-200 text-center font-bold text-amber-700 bg-amber-50 w-7">I</th>
+                  <th class="p-1 border-r border-slate-300 text-center font-bold text-indigo-700 bg-indigo-50 w-7">S</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${students.length === 0 ? `
+                  <tr><td colspan="${daysArray.length + 8}" class="text-center py-8 text-slate-400">Belum ada siswa aktif terdaftar pada kelas ini.</td></tr>
+                ` : students.map((s, idx) => {
+                  let cntH = 0, cntA = 0, cntI = 0, cntS = 0;
+
+                  return `
+                    <tr class="hover:bg-blue-50/40 transition">
+                      <td class="p-1.5 border-r border-slate-200 text-center text-[11px] font-bold text-slate-400">${idx + 1}</td>
+                      <td class="p-1.5 border-r border-slate-200 text-[10px] font-mono text-slate-600">${s.nis}</td>
+                      <td class="p-1.5 border-r border-slate-200 font-semibold text-slate-800 truncate max-w-[160px]">${s.name}</td>
+                      ${daysArray.map(d => {
+                        const dateStr = `${prefix}${String(d.day).padStart(2, '0')}`;
+                        if (d.isSunday) {
+                          return `<td class="p-1 border-r border-slate-200 text-center bg-slate-100 text-slate-400 font-mono text-[10px]">-</td>`;
+                        }
+
+                        const rec = attMap[`${s.id}_${dateStr}`];
+                        let st = '';
+                        let colorClass = 'text-slate-300';
+                        if (rec) {
+                          st = rec.status;
+                          if (st === 'H') { cntH++; colorClass = 'text-blue-600 font-bold'; }
+                          else if (st === 'A') { cntA++; colorClass = 'bg-rose-500 text-white font-black rounded'; }
+                          else if (st === 'I') { cntI++; colorClass = 'bg-amber-500 text-white font-black rounded'; }
+                          else if (st === 'S') { cntS++; colorClass = 'bg-indigo-600 text-white font-black rounded'; }
+                        }
+
+                        return `<td class="p-1 border-r border-slate-200 text-center text-[10px] ${colorClass}">${st || '·'}</td>`;
+                      }).join('')}
+
+                      ${(() => {
+                        const totalDays = cntH + cntA + cntI + cntS;
+                        const pct = totalDays > 0 ? ((cntH / totalDays) * 100).toFixed(0) : '100';
+                        return `
+                          <td class="p-1.5 border-r border-slate-200 text-center font-bold text-blue-700 bg-blue-50/40">${cntH}</td>
+                          <td class="p-1.5 border-r border-slate-200 text-center font-bold text-rose-700 bg-rose-50/40">${cntA}</td>
+                          <td class="p-1.5 border-r border-slate-200 text-center font-bold text-amber-700 bg-amber-50/40">${cntI}</td>
+                          <td class="p-1.5 border-r border-slate-300 text-center font-bold text-indigo-700 bg-indigo-50/40">${cntS}</td>
+                          <td class="p-1.5 text-center font-black ${parseInt(pct) < 80 ? 'text-rose-600' : 'text-emerald-700'}">${pct}%</td>
+                        `;
+                      })()}
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+              <tfoot class="bg-slate-100 font-bold text-slate-700 border-t-2 border-slate-300 text-[10px]">
+                <tr>
+                  <td colspan="3" class="p-2 border-r border-slate-300 text-center uppercase tracking-wide">
+                    Total Siswa Hadir (H)
+                  </td>
+                  ${dailyTotals.map((dt, i) => `
+                    <td class="p-1 border-r border-slate-200 text-center text-blue-700 ${daysArray[i].isSunday ? 'bg-slate-200 text-slate-400' : ''}">
+                      ${daysArray[i].isSunday ? '-' : dt.h}
+                    </td>
+                  `).join('')}
+                  <td colspan="5" class="p-2 text-center text-slate-500 font-normal italic">Rekapitulasi Absensi Kelas</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSummaryTableView(students, selectedMonth) {
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3 text-center w-12">No</th>
+                  <th class="px-4 py-3">NIS</th>
+                  <th class="px-4 py-3">Nama Siswa</th>
+                  <th class="px-4 py-3 text-center text-blue-600">Hadir (H)</th>
+                  <th class="px-4 py-3 text-center text-rose-600">Alpha (A)</th>
+                  <th class="px-4 py-3 text-center text-amber-600">Izin (I)</th>
+                  <th class="px-4 py-3 text-center text-indigo-600">Sakit (S)</th>
+                  <th class="px-4 py-3 text-center">Total Tidak Hadir</th>
+                  <th class="px-4 py-3 text-center">% Hadir</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${students.length === 0 ? `
+                  <tr><td colspan="9" class="text-center py-8 text-slate-400 text-sm">Belum ada siswa terdaftar pada kelas ini.</td></tr>
+                ` : students.map((s, idx) => {
+                  const atts = AppState.db.attendance.filter(a => {
+                    const matchStudent = a.studentId === s.id;
+                    const matchMonth = (selectedMonth === 'ALL') || (a.date && a.date.startsWith(selectedMonth));
+                    return matchStudent && matchMonth;
+                  });
+                  const h = atts.filter(a => a.status === 'H').length;
+                  const a = atts.filter(a => a.status === 'A').length;
+                  const i = atts.filter(a => a.status === 'I').length;
+                  const sc = atts.filter(a => a.status === 'S').length;
+                  const totalDays = h + a + i + sc;
+                  const totalAbsen = a + i + sc;
+                  const pct = totalDays > 0 ? ((h / totalDays) * 100).toFixed(1) : '100.0';
+
+                  return `
+                    <tr class="hover:bg-slate-50 transition">
+                      <td class="px-4 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+                      <td class="px-4 py-2.5 text-xs font-mono font-medium">${s.nis}</td>
+                      <td class="px-4 py-2.5 font-semibold text-slate-800">${s.name}</td>
+                      <td class="px-4 py-2.5 text-center font-bold text-blue-600">${h}</td>
+                      <td class="px-4 py-2.5 text-center font-bold text-rose-600">${a}</td>
+                      <td class="px-4 py-2.5 text-center font-bold text-amber-600">${i}</td>
+                      <td class="px-4 py-2.5 text-center font-bold text-indigo-600">${sc}</td>
+                      <td class="px-4 py-2.5 text-center font-bold text-slate-700">${totalAbsen}</td>
+                      <td class="px-4 py-2.5 text-center font-black ${parseFloat(pct) < 80 ? 'text-rose-600' : 'text-emerald-600'}">${pct}%</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRekapAISView() {
+      const thresholdAlpha = parseInt(AppState.db.settings.attentionThresholdAlpha || 3);
+      const students = AppState.db.students.map(s => {
+        const atts = AppState.db.attendance.filter(a => a.studentId === s.id);
+        const a = atts.filter(x => x.status === 'A').length;
+        const i = atts.filter(x => x.status === 'I').length;
+        const sc = atts.filter(x => x.status === 'S').length;
+        const totalAbsen = a + i + sc;
+        return { ...s, alpha: a, izin: i, sakit: sc, totalAbsen };
+      }).filter(s => s.alpha >= thresholdAlpha || s.totalAbsen >= 5)
+        .sort((a, b) => b.alpha - a.alpha);
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-800">Daftar Siswa Perlu Perhatian (A/I/S)</h2>
+            <p class="text-xs text-slate-500">Siswa dengan Alpha &ge; ${thresholdAlpha} atau Total Ketidakhadiran &ge; 5 hari.</p>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-rose-50 text-rose-800 text-xs uppercase border-b border-rose-200">
+                <tr>
+                  <th class="px-4 py-3 text-center">No</th>
+                  <th class="px-4 py-3">Nama Siswa</th>
+                  <th class="px-4 py-3">Kelas</th>
+                  <th class="px-4 py-3 text-center text-rose-600">Alpha</th>
+                  <th class="px-4 py-3 text-center">Izin</th>
+                  <th class="px-4 py-3 text-center">Sakit</th>
+                  <th class="px-4 py-3 text-center">Total Absen</th>
+                  <th class="px-4 py-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${students.length === 0 ? `
+                  <tr><td colspan="8" class="text-center py-8 text-slate-400 text-sm">Tidak ada siswa yang mencapai batas peringatan A/I/S.</td></tr>
+                ` : students.map((s, idx) => `
+                  <tr class="hover:bg-slate-50 transition">
+                    <td class="px-4 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-800">${s.name}</td>
+                    <td class="px-4 py-2.5 font-bold text-blue-700">${s.classId}</td>
+                    <td class="px-4 py-2.5 text-center font-bold text-rose-600">${s.alpha}</td>
+                    <td class="px-4 py-2.5 text-center text-slate-600">${s.izin}</td>
+                    <td class="px-4 py-2.5 text-center text-slate-600">${s.sakit}</td>
+                    <td class="px-4 py-2.5 text-center font-black text-rose-700">${s.totalAbsen}</td>
+                    <td class="px-4 py-2.5 text-center">
+                      <span class="px-2.5 py-1 bg-rose-100 text-rose-700 text-xs font-bold rounded-full">Perlu Perhatian</span>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLaporanView() {
+      const user = AppState.currentUser;
+      const isAdmin = user.role === 'admin';
+      const assignedClass = user.assignedClass || '7A';
+      const selectedClass = isAdmin ? (AppState.filters.printClass || assignedClass) : assignedClass;
+      const monthOptions = getMonthOptions(true);
+      const selectedMonth = AppState.filters.printMonth || 'ALL';
+
+      return `
+        <div class="space-y-4 max-w-4xl mx-auto">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-800">Pusat Cetak Dokumen Laporan</h2>
+            <p class="text-xs text-slate-500">Cetak rekap resmi lengkap dengan kop surat, filter bulanan, dan tanda tangan.</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+              <div>
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="text-xl">📋</span>
+                  <h3 class="font-bold text-slate-800 text-base">Laporan Rekap Per Kelas</h3>
+                </div>
+                <p class="text-xs text-slate-500 mb-4">Cetak tabel rekapitulasi presensi siswa berdasarkan rombel dan bulan.</p>
+                
+                <div class="space-y-3 mb-5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Kelas</label>
+                    <select id="print-class-select" ${!isAdmin ? 'disabled' : ''} onchange="AppState.filters.printClass = this.value;" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none">
+                      ${AppState.db.classes.map(c => `
+                        <option value="${c.id}" ${c.id === selectedClass ? 'selected' : ''}>${c.name} (${c.id})</option>
+                      `).join('')}
+                    </select>
+                    ${!isAdmin ? `<p class="text-[10px] text-blue-600 mt-1 font-medium">✓ Terpilih otomatis sesuai kelas yang Anda ampu (${assignedClass})</p>` : ''}
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Periode Bulan / Semester</label>
+                    <select id="print-month-select" onchange="AppState.filters.printMonth = this.value;" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white outline-none">
+                      ${monthOptions.map(m => `
+                        <option value="${m.value}" ${m.value === selectedMonth ? 'selected' : ''}>${m.label}</option>
+                      `).join('')}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <button onclick="openPrintPreview(document.getElementById('print-class-select').value, document.getElementById('print-month-select').value)" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm transition shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2">
+                <span>Pratinjau & Cetak Dokumen</span> 🖨️
+              </button>
+            </div>
+
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+              <div>
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="text-xl">⚠️</span>
+                  <h3 class="font-bold text-slate-800 text-base">Laporan Siswa Perlu Perhatian</h3>
+                </div>
+                <p class="text-xs text-slate-500 mb-4">Cetak daftar siswa dengan jumlah ketidakhadiran (A/I/S) tertinggi.</p>
+                
+                <div class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 mb-4 space-y-1">
+                  <p class="font-bold">Kriteria Cetak:</p>
+                  <p>&bull; Alpha &ge; ${AppState.db.settings.attentionThresholdAlpha || 3} hari</p>
+                  <p>&bull; Total Ketidakhadiran &ge; ${AppState.db.settings.priorityThresholdTotal || 5} hari</p>
+                </div>
+              </div>
+
+              <button onclick="openPrintPreviewAIS()" class="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-sm transition shadow-lg shadow-amber-600/20 flex items-center justify-center gap-2">
+                <span>Cetak Laporan Perhatian A/I/S</span> 🖨️
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openPrintPreview(classId, monthVal = 'ALL') {
+      setPrintPageOrientation('portrait', '12mm 15mm');
+
+      const students = AppState.db.students.filter(s => s.classId === classId && s.status === 'Aktif');
+      const settings = AppState.db.settings;
+      const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+      const monthOptions = getMonthOptions(true);
+      const selectedMonthObj = monthOptions.find(m => m.value === monthVal);
+      const periodLabel = selectedMonthObj ? selectedMonthObj.label : 'Seluruh Bulan';
+
+      const teacherObj = AppState.db.teachers.find(t => t.assignedClass === classId) || 
+                         AppState.db.users.find(u => u.assignedClass === classId);
+      const teacherName = teacherObj ? (teacherObj.name || teacherObj.fullName) : '_______________________';
+      const teacherNip = teacherObj ? (teacherObj.nip || '-') : '-';
+
+      const printHtml = `
+        <div style="font-family: Arial, sans-serif; color: black; padding: 20px;">
+          <div style="display: flex; align-items: center; justify-content: center; gap: 20px; border-bottom: 2px solid black; padding-bottom: 12px; margin-bottom: 20px;">
+            ${settings.schoolLogoUrl ? `<img src="${settings.schoolLogoUrl}" style="height: 60px; object-fit: contain;" />` : ''}
+            <div style="text-align: center;">
+              <h2 style="margin: 0; font-size: 18px; font-weight: bold; text-transform: uppercase;">${settings.schoolName}</h2>
+              <h3 style="margin: 3px 0 0 0; font-size: 14px; font-weight: bold;">REKAPITULASI KEHADIRAN SISWA KELAS ${classId}</h3>
+              <p style="margin: 3px 0 0 0; font-size: 12px;">
+                Tahun Ajaran: ${settings.academicYear} | Semester: ${settings.semester} | Periode: <b>${periodLabel}</b>
+              </p>
+            </div>
+          </div>
+
+          <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 30px;">
+            <thead>
+              <tr style="background: #f1f5f9;">
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 30px;">No</th>
+                <th style="border: 1px solid #333; padding: 6px; width: 80px;">NIS</th>
+                <th style="border: 1px solid #333; padding: 6px;">Nama Siswa</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 40px;">H</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 40px;">A</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 40px;">I</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 40px;">S</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 50px;">Total Absen</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 60px;">% Hadir</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${students.length === 0 ? `
+                <tr><td colspan="9" style="border: 1px solid #333; padding: 12px; text-align: center; color: #666;">Belum ada data siswa aktif di kelas ${classId}.</td></tr>
+              ` : students.map((s, idx) => {
+                const atts = AppState.db.attendance.filter(a => {
+                  const matchStudent = a.studentId === s.id;
+                  const matchMonth = (monthVal === 'ALL') || (a.date && a.date.startsWith(monthVal));
+                  return matchStudent && matchMonth;
+                });
+                const h = atts.filter(a => a.status === 'H').length;
+                const a = atts.filter(a => a.status === 'A').length;
+                const i = atts.filter(a => a.status === 'I').length;
+                const sc = atts.filter(a => a.status === 'S').length;
+                const totalAbsen = a + i + sc;
+                const total = h + totalAbsen;
+                const pct = total > 0 ? ((h / total) * 100).toFixed(1) : '100.0';
+
+                return `
+                  <tr>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center;">${idx + 1}</td>
+                    <td style="border: 1px solid #333; padding: 5px;">${s.nis}</td>
+                    <td style="border: 1px solid #333; padding: 5px; font-weight: 500;">${s.name}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #2563eb;">${h}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #dc2626;">${a}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #d97706;">${i}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #4f46e5;">${sc}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold;">${totalAbsen}</td>
+                    <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold;">${pct}%</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+
+          <div style="display: flex; justify-content: space-between; margin-top: 40px; font-size: 12px; padding: 0 40px;">
+            <div style="text-align: center;">
+              <p style="margin-bottom: 60px;">Waka Kesiswaan,</p>
+              <p style="font-weight: bold; text-decoration: underline; margin: 0;">${settings.wakaKesiswaanName}</p>
+              <p style="margin: 2px 0 0 0;">NIP. ${settings.wakaKesiswaanNip}</p>
+            </div>
+            <div style="text-align: center;">
+              <p style="margin-bottom: 60px;">Poncokusumo, ${today}<br>Wali Kelas ${classId},</p>
+              <p style="font-weight: bold; text-decoration: underline; margin: 0;">${teacherName}</p>
+              <p style="margin: 2px 0 0 0;">NIP. ${teacherNip}</p>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const printArea = document.getElementById('printable-area');
+      printArea.innerHTML = printHtml;
+      window.print();
+    }
+
+    function openPrintPreviewAIS() {
+      setPrintPageOrientation('portrait', '12mm 15mm');
+
+      const settings = AppState.db.settings;
+      const thresholdAlpha = parseInt(settings.attentionThresholdAlpha || 3);
+      const thresholdTotal = parseInt(settings.priorityThresholdTotal || 5);
+      const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+      const students = AppState.db.students.map(s => {
+        const atts = AppState.db.attendance.filter(a => a.studentId === s.id);
+        const a = atts.filter(x => x.status === 'A').length;
+        const i = atts.filter(x => x.status === 'I').length;
+        const sc = atts.filter(x => x.status === 'S').length;
+        const totalAbsen = a + i + sc;
+        return { ...s, alpha: a, izin: i, sakit: sc, totalAbsen };
+      }).filter(s => s.alpha >= thresholdAlpha || s.totalAbsen >= thresholdTotal)
+        .sort((a, b) => b.alpha - a.alpha);
+
+      const printHtml = `
+        <div style="font-family: Arial, sans-serif; color: black; padding: 20px;">
+          <div style="display: flex; align-items: center; justify-content: center; gap: 20px; border-bottom: 2px solid black; padding-bottom: 12px; margin-bottom: 20px;">
+            ${settings.schoolLogoUrl ? `<img src="${settings.schoolLogoUrl}" style="height: 60px; object-fit: contain;" />` : ''}
+            <div style="text-align: center;">
+              <h2 style="margin: 0; font-size: 18px; font-weight: bold; text-transform: uppercase;">${settings.schoolName}</h2>
+              <h3 style="margin: 3px 0 0 0; font-size: 14px; font-weight: bold;">LAPORAN SISWA PERLU PERHATIAN (A/I/S)</h3>
+              <p style="margin: 3px 0 0 0; font-size: 12px;">Tahun Ajaran: ${settings.academicYear} | Semester: ${settings.semester}</p>
+            </div>
+          </div>
+
+          <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 30px;">
+            <thead>
+              <tr style="background: #f1f5f9;">
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 30px;">No</th>
+                <th style="border: 1px solid #333; padding: 6px;">Nama Siswa</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 60px;">Kelas</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 50px;">Alpha</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 50px;">Izin</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 50px;">Sakit</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 70px;">Total Absen</th>
+                <th style="border: 1px solid #333; padding: 6px; text-align: center; width: 120px;">Keterangan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${students.length === 0 ? `
+                <tr><td colspan="8" style="border: 1px solid #333; padding: 12px; text-align: center; color: #666;">Tidak ada siswa yang mencapai ambang batas ketidakhadiran.</td></tr>
+              ` : students.map((s, idx) => `
+                <tr>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center;">${idx + 1}</td>
+                  <td style="border: 1px solid #333; padding: 5px; font-weight: bold;">${s.name}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold;">${s.classId}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #dc2626;">${s.alpha}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center;">${s.izin}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center;">${s.sakit}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #dc2626;">${s.totalAbsen}</td>
+                  <td style="border: 1px solid #333; padding: 5px; text-align: center; font-weight: bold; color: #dc2626;">Perlu Perhatian</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div style="display: flex; justify-content: flex-end; margin-top: 40px; font-size: 12px; padding-right: 40px;">
+            <div style="text-align: center;">
+              <p style="margin-bottom: 60px;">Poncokusumo, ${today}<br>Waka Kesiswaan,</p>
+              <p style="font-weight: bold; text-decoration: underline; margin: 0;">${settings.wakaKesiswaanName}</p>
+              <p style="margin: 2px 0 0 0;">NIP. ${settings.wakaKesiswaanNip}</p>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const printArea = document.getElementById('printable-area');
+      printArea.innerHTML = printHtml;
+      window.print();
+    }
+
+    function openPrintPreviewMonthlyLandscape(classId, monthVal) {
+      setPrintPageOrientation('landscape', '6mm 8mm');
+
+      if (!monthVal || monthVal === 'ALL') {
+        monthVal = getDefaultSelectedMonth();
+      }
+
+      const parts = monthVal.split('-');
+      const year = parseInt(parts[0]);
+      const month = parseInt(parts[1]);
+      const daysInMonth = new Date(year, month, 0).getDate();
+
+      const monthOptions = getMonthOptions(false);
+      const monthObj = monthOptions.find(m => m.value === monthVal);
+      const monthLabel = monthObj ? monthObj.label : `${month}/${year}`;
+
+      const students = AppState.db.students.filter(s => s.classId === classId && s.status === 'Aktif');
+      const settings = AppState.db.settings;
+      const todayFormatted = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+      const teacherObj = AppState.db.teachers.find(t => t.assignedClass === classId) || 
+                         AppState.db.users.find(u => u.assignedClass === classId);
+      const teacherName = teacherObj ? (teacherObj.name || teacherObj.fullName) : '_______________________';
+      const teacherNip = teacherObj ? (teacherObj.nip || '-') : '-';
+
+      const yyyy = String(year);
+      const mm = String(month).padStart(2, '0');
+      const prefix = `${yyyy}-${mm}-`;
+
+      const attMap = {};
+      AppState.db.attendance.filter(a => a.classId === classId && a.date && a.date.startsWith(`${yyyy}-${mm}`)).forEach(a => {
+        attMap[`${a.studentId}_${a.date}`] = a;
+      });
+
+      const days = [];
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dObj = new Date(year, month - 1, d);
+        const isSunday = (dObj.getDay() === 0);
+        days.push({ day: d, isSunday });
+      }
+
+      const dailyTotals = days.map(d => {
+        const dateStr = `${prefix}${String(d.day).padStart(2, '0')}`;
+        let h = 0, a = 0, i = 0, s = 0;
+        students.forEach(st => {
+          const rec = attMap[`${st.id}_${dateStr}`];
+          if (rec) {
+            if (rec.status === 'H') h++;
+            else if (rec.status === 'A') a++;
+            else if (rec.status === 'I') i++;
+            else if (rec.status === 'S') s++;
+          }
+        });
+        return { h, a, i, s };
+      });
+
+      const printHtml = `
+        <div style="font-family: Arial, Helvetica, sans-serif; color: #000; width: 100%; box-sizing: border-box; padding: 2px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 8px;">
+            <div style="width: 70px; text-align: left;">
+              ${settings.schoolLogoUrl ? `<img src="${settings.schoolLogoUrl}" style="height: 50px; object-fit: contain;" />` : `<div style="font-size: 20px; font-weight: bold; border: 1px solid #000; padding: 6px; text-align: center;">SMP</div>`}
+            </div>
+            <div style="text-align: center; flex: 1;">
+              <h1 style="margin: 0; font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">${settings.schoolName}</h1>
+              <h2 style="margin: 2px 0 0 0; font-size: 13px; font-weight: 700;">REKAPITULASI PRESENSI HARIAN SISWA KELAS ${classId}</h2>
+              <p style="margin: 2px 0 0 0; font-size: 10.5px;">
+                Bulan: <b>${monthLabel}</b> &bull; Tahun Ajaran: <b>${settings.academicYear}</b> &bull; Semester: <b>${settings.semester}</b>
+              </p>
+            </div>
+            <div style="width: 70px; text-align: right; font-size: 9px; color: #333;">
+              Form: A4-L<br>Kelas: ${classId}
+            </div>
+          </div>
+
+          <table style="width: 100%; border-collapse: collapse; font-size: 8.5px; table-layout: fixed;">
+            <thead>
+              <tr style="background-color: #f1f5f9;">
+                <th style="border: 1px solid #000; padding: 3px 1px; width: 22px; text-align: center;" rowspan="2">No</th>
+                <th style="border: 1px solid #000; padding: 3px 2px; width: 55px; text-align: center;" rowspan="2">NIS</th>
+                <th style="border: 1px solid #000; padding: 3px 4px; text-align: left; width: 140px;" rowspan="2">Nama Lengkap Siswa</th>
+                <th style="border: 1px solid #000; padding: 2px; text-align: center; font-weight: bold;" colspan="${daysInMonth}">
+                  Tanggal
+                </th>
+                <th style="border: 1px solid #000; padding: 2px; text-align: center; font-weight: bold;" colspan="4">Total</th>
+                <th style="border: 1px solid #000; padding: 3px 1px; width: 34px; text-align: center;" rowspan="2">% Hadir</th>
+              </tr>
+              <tr style="background-color: #f8fafc;">
+                ${days.map(d => `
+                  <th style="border: 1px solid #000; padding: 2px 0; text-align: center; ${d.isSunday ? 'background-color: #e2e8f0; color: #dc2626; font-weight: bold;' : ''}">
+                    ${d.day}
+                  </th>
+                `).join('')}
+                <th style="border: 1px solid #000; padding: 2px 0; width: 18px; text-align: center; background-color: #eff6ff; font-weight: bold;">H</th>
+                <th style="border: 1px solid #000; padding: 2px 0; width: 18px; text-align: center; background-color: #fef2f2; font-weight: bold;">A</th>
+                <th style="border: 1px solid #000; padding: 2px 0; width: 18px; text-align: center; background-color: #fffbeb; font-weight: bold;">I</th>
+                <th style="border: 1px solid #000; padding: 2px 0; width: 18px; text-align: center; background-color: #eef2ff; font-weight: bold;">S</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${students.length === 0 ? `
+                <tr><td colspan="${daysInMonth + 8}" style="border: 1px solid #000; text-align: center; padding: 15px;">Belum ada siswa aktif di kelas ${classId}.</td></tr>
+              ` : students.map((s, idx) => {
+                let cH = 0, cA = 0, cI = 0, cS = 0;
+
+                return `
+                  <tr>
+                    <td style="border: 1px solid #000; padding: 2px 1px; text-align: center;">${idx + 1}</td>
+                    <td style="border: 1px solid #000; padding: 2px 2px; text-align: center; font-family: monospace;">${s.nis}</td>
+                    <td style="border: 1px solid #000; padding: 2px 4px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500;">
+                      ${s.name}
+                    </td>
+                    ${days.map(d => {
+                      if (d.isSunday) {
+                        return `<td style="border: 1px solid #000; padding: 1px 0; text-align: center; background-color: #e2e8f0; color: #64748b;">-</td>`;
+                      }
+
+                      const dateStr = `${prefix}${String(d.day).padStart(2, '0')}`;
+                      const rec = attMap[`${s.id}_${dateStr}`];
+                      let statusVal = '';
+                      let styleVal = '';
+
+                      if (rec) {
+                        statusVal = rec.status;
+                        if (statusVal === 'H') { cH++; styleVal = 'color: #1e3a8a; font-weight: 600;'; }
+                        else if (statusVal === 'A') { cA++; styleVal = 'background-color: #fecaca; color: #991b1b; font-weight: bold;'; }
+                        else if (statusVal === 'I') { cI++; styleVal = 'background-color: #fef08a; color: #854d0e; font-weight: bold;'; }
+                        else if (statusVal === 'S') { cS++; styleVal = 'background-color: #e0e7ff; color: #3730a3; font-weight: bold;'; }
+                      }
+
+                      return `<td style="border: 1px solid #000; padding: 1px 0; text-align: center; ${styleVal}">${statusVal || ''}</td>`;
+                    }).join('')}
+
+                    ${(() => {
+                      const totalDays = cH + cA + cI + cS;
+                      const pct = totalDays > 0 ? ((cH / totalDays) * 100).toFixed(0) : '100';
+                      return `
+                        <td style="border: 1px solid #000; padding: 2px 0; text-align: center; font-weight: bold; background-color: #f8fafc;">${cH}</td>
+                        <td style="border: 1px solid #000; padding: 2px 0; text-align: center; font-weight: bold; background-color: #f8fafc; ${cA > 0 ? 'color: #dc2626;' : ''}">${cA}</td>
+                        <td style="border: 1px solid #000; padding: 2px 0; text-align: center; font-weight: bold; background-color: #f8fafc;">${cI}</td>
+                        <td style="border: 1px solid #000; padding: 2px 0; text-align: center; font-weight: bold; background-color: #f8fafc;">${cS}</td>
+                        <td style="border: 1px solid #000; padding: 2px 0; text-align: center; font-weight: bold; ${parseInt(pct) < 80 ? 'color: #dc2626;' : ''}">${pct}%</td>
+                      `;
+                    })()}
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+            <tfoot>
+              <tr style="background-color: #f1f5f9; font-weight: bold;">
+                <td colspan="3" style="border: 1px solid #000; padding: 2px 4px; text-align: right; text-transform: uppercase;">Jumlah Hadir (H)</td>
+                ${dailyTotals.map((dt, i) => `
+                  <td style="border: 1px solid #000; padding: 2px 0; text-align: center; ${days[i].isSunday ? 'background-color: #e2e8f0; color: #64748b;' : 'color: #1e40af;'}">
+                    ${days[i].isSunday ? '-' : (dt.h || 0)}
+                  </td>
+                `).join('')}
+                <td colspan="5" style="border: 1px solid #000; padding: 2px; text-align: center; font-size: 7.5px;">Rekap Harian</td>
+              </tr>
+              <tr style="background-color: #f8fafc; font-weight: bold;">
+                <td colspan="3" style="border: 1px solid #000; padding: 2px 4px; text-align: right; text-transform: uppercase;">Jumlah Tidak Hadir (S/I/A)</td>
+                ${dailyTotals.map((dt, i) => `
+                  <td style="border: 1px solid #000; padding: 2px 0; text-align: center; ${days[i].isSunday ? 'background-color: #e2e8f0; color: #64748b;' : ((dt.s + dt.i + dt.a) > 0 ? 'color: #dc2626;' : 'color: #94a3b8;')}">
+                    ${days[i].isSunday ? '-' : (dt.s + dt.i + dt.a)}
+                  </td>
+                `).join('')}
+                <td colspan="5" style="border: 1px solid #000; padding: 2px; text-align: center; font-size: 7.5px;">-</td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-top: 14px; font-size: 9.5px; page-break-inside: avoid;">
+            <div style="border: 1px dashed #666; padding: 5px 8px; border-radius: 4px; width: 230px; font-size: 8.5px;">
+              <b>Keterangan Kode:</b><br>
+              &bull; <b>H</b> : Hadir &nbsp;&nbsp;&bull; <b>S</b> : Sakit &nbsp;&nbsp;&bull; <b>I</b> : Izin &nbsp;&nbsp;&bull; <b>A</b> : Alpha<br>
+              &bull; Kolom abu-abu (<b>-</b>) : Hari Minggu / Libur Resmi
+            </div>
+
+            <div style="text-align: center; width: 220px;">
+              <p style="margin: 0 0 45px 0;">Mengetahui,<br>Waka Kesiswaan,</p>
+              <p style="font-weight: bold; text-decoration: underline; margin: 0;">${settings.wakaKesiswaanName}</p>
+              <p style="margin: 2px 0 0 0; font-size: 8.5px;">NIP. ${settings.wakaKesiswaanNip}</p>
+            </div>
+
+            <div style="text-align: center; width: 220px;">
+              <p style="margin: 0 0 45px 0;">Poncokusumo, ${todayFormatted}<br>Wali Kelas ${classId},</p>
+              <p style="font-weight: bold; text-decoration: underline; margin: 0;">${teacherName}</p>
+              <p style="margin: 2px 0 0 0; font-size: 8.5px;">NIP. ${teacherNip}</p>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const printArea = document.getElementById('printable-area');
+      printArea.innerHTML = printHtml;
+      window.print();
+    }
+
+    function renderMasterSiswaView() {
+      const students = AppState.db.students;
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">Kelola Data Siswa</h2>
+              <p class="text-xs text-slate-500">Total siswa terdaftar: ${students.length} orang</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="downloadExcelTemplate()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5">
+                <span>📥 Unduh Template Excel</span>
+              </button>
+              <label class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5">
+                <span>📤 Impor File Excel</span>
+                <input type="file" accept=".xlsx, .xls, .csv" onchange="handleExcelImport(event)" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3 text-center w-12">No</th>
+                    <th class="px-4 py-3">NIS</th>
+                    <th class="px-4 py-3">Nama Siswa</th>
+                    <th class="px-4 py-3 text-center">L/P</th>
+                    <th class="px-4 py-3">Kelas</th>
+                    <th class="px-4 py-3 text-center">Status</th>
+                    <th class="px-4 py-3 text-center w-24">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${students.length === 0 ? `
+                    <tr><td colspan="7" class="text-center py-8 text-slate-400 text-sm">Belum ada data siswa. Gunakan tombol Impor Excel di atas.</td></tr>
+                  ` : students.map((s, idx) => `
+                    <tr class="hover:bg-slate-50 transition">
+                      <td class="px-4 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+                      <td class="px-4 py-2.5 text-xs font-mono font-medium">${s.nis}</td>
+                      <td class="px-4 py-2.5 font-semibold text-slate-800">${s.name}</td>
+                      <td class="px-4 py-2.5 text-center text-xs font-bold">${s.gender}</td>
+                      <td class="px-4 py-2.5 font-bold text-blue-700">${s.classId}</td>
+                      <td class="px-4 py-2.5 text-center">
+                        <span class="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold rounded-full">${s.status}</span>
+                      </td>
+                      <td class="px-4 py-2.5 text-center">
+                        <button onclick="confirmDeleteStudent('${s.id}', '${s.name}')" class="text-rose-600 hover:text-rose-800 text-xs font-bold">Hapus</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function downloadExcelTemplate() {
+      const templateData = [
+        { 'NIS': '26001', 'NISN': '0091234567', 'Nama Lengkap': 'Ahmad Fauzan', 'Jenis Kelamin (L/P)': 'L', 'Kode Kelas': '7A' },
+        { 'NIS': '26002', 'NISN': '0091234568', 'Nama Lengkap': 'Budi Santoso', 'Jenis Kelamin (L/P)': 'L', 'Kode Kelas': '7A' },
+        { 'NIS': '26003', 'NISN': '0091234569', 'Nama Lengkap': 'Citra Kirana', 'Jenis Kelamin (L/P)': 'P', 'Kode Kelas': '7B' }
+      ];
+
+      const ws = XLSX.utils.json_to_sheet(templateData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Siswa');
+      XLSX.writeFile(wb, 'Template_Siswa_SMP_Sunan_Ampel.xlsx');
+      showToast('Template Excel berhasil diunduh!');
+    }
+
+    function handleExcelImport(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const rawJson = XLSX.utils.sheet_to_json(firstSheet);
+
+          if (rawJson.length === 0) {
+            showToast('File Excel kosong atau format tidak sesuai!', 'error');
+            return;
+          }
+
+          const parsedStudents = rawJson.map(row => ({
+            nis: cleanStr(row['NIS'] || row['nis']),
+            nisn: cleanStr(row['NISN'] || row['nisn'] || '-'),
+            name: cleanStr(row['Nama Lengkap'] || row['Nama'] || row['name']),
+            gender: cleanStr(row['Jenis Kelamin (L/P)'] || row['Jenis Kelamin'] || 'L').toUpperCase().startsWith('P') ? 'P' : 'L',
+            classId: cleanStr(row['Kode Kelas'] || row['Kelas'] || '7A').toUpperCase(),
+            academicYear: AppState.db.settings.academicYear,
+            status: 'Aktif'
+          })).filter(s => s.name && s.nis);
+
+          if (parsedStudents.length === 0) {
+            showToast('Tidak ada data siswa yang valid ditemukan!', 'error');
+            return;
+          }
+
+          if (typeof google !== 'undefined' && google.script && google.script.run) {
+            showToast('Mengunggah siswa ke Spreadsheet...', 'info');
+            google.script.run
+              .withSuccessHandler(res => {
+                if (res && res.success) {
+                  showToast(res.message);
+                  loadInitialData();
+                } else {
+                  showToast(res ? res.error : 'Gagal impor siswa', 'error');
+                }
+              })
+              .saveImportedStudents(parsedStudents, AppState.currentUser.fullName, AppState.currentUser.role);
+          } else {
+            AppState.db.students = parsedStudents;
+            saveDbToLocalStorage();
+            showToast(`Berhasil mengimpor ${parsedStudents.length} siswa secara lokal!`);
+            renderApp();
+          }
+        } catch (err) {
+          showToast('Gagal membaca file Excel: ' + err.message, 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function confirmDeleteStudent(studentId, name) {
+      showConfirmModal('Hapus Siswa', `Apakah Anda yakin ingin menghapus data siswa ${name}?`, () => {
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          google.script.run
+            .withSuccessHandler(res => {
+              if (res && res.success) {
+                showToast(res.message);
+                loadInitialData();
+              } else {
+                showToast(res ? res.error : 'Gagal menghapus siswa', 'error');
+              }
+            })
+            .deleteStudent(studentId, AppState.currentUser.fullName, AppState.currentUser.role);
+        } else {
+          AppState.db.students = AppState.db.students.filter(s => s.id !== studentId);
+          saveDbToLocalStorage();
+          showToast('Siswa berhasil dihapus!');
+          renderApp();
+        }
+      });
+    }
+
+    function renderSettingsView() {
+      const s = AppState.db.settings;
+      return `
+        <div class="space-y-6 max-w-4xl mx-auto">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-800">Pengaturan Aplikasi & Logo Sekolah</h2>
+            <p class="text-xs text-slate-500">Konfigurasi nama sekolah, tahun ajaran, dan URL logo institusi.</p>
+          </div>
+
+          <form onsubmit="handleSaveSettings(event)" class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Nama Sekolah</label>
+                <input type="text" id="set-school-name" value="${s.schoolName || ''}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">URL Logo Sekolah (Link Gambar Online)</label>
+                <input type="text" id="set-logo-url" value="${s.schoolLogoUrl || ''}" placeholder="https://domain.com/logo.png" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Tahun Ajaran Aktif</label>
+                <input type="text" id="set-academic-year" value="${s.academicYear || '2026/2027'}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Semester</label>
+                <select id="set-semester" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                  <option value="Ganjil" ${s.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option>
+                  <option value="Genap" ${s.semester === 'Genap' ? 'selected' : ''}>Genap</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Nama Waka Kesiswaan</label>
+                <input type="text" id="set-waka-name" value="${s.wakaKesiswaanName || ''}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">NIP Waka Kesiswaan</label>
+                <input type="text" id="set-waka-nip" value="${s.wakaKesiswaanNip || ''}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-slate-100 flex justify-end">
+              <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm transition">
+                SIMPAN PENGATURAN
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    function handleSaveSettings(event) {
+      event.preventDefault();
+      const newSettings = {
+        schoolName: cleanStr(document.getElementById('set-school-name').value),
+        schoolLogoUrl: cleanStr(document.getElementById('set-logo-url').value),
+        academicYear: cleanStr(document.getElementById('set-academic-year').value),
+        semester: cleanStr(document.getElementById('set-semester').value),
+        wakaKesiswaanName: cleanStr(document.getElementById('set-waka-name').value),
+        wakaKesiswaanNip: cleanStr(document.getElementById('set-waka-nip').value)
+      };
+
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.success) {
+              showToast(res.message);
+              loadInitialData();
+            } else {
+              showToast(res ? res.error : 'Gagal menyimpan pengaturan', 'error');
+            }
+          })
+          .saveSettings(newSettings, AppState.currentUser.fullName, AppState.currentUser.role);
+      } else {
+        Object.assign(AppState.db.settings, newSettings);
+        saveDbToLocalStorage();
+        showToast('Pengaturan berhasil diperbarui secara lokal!');
+        renderApp();
+      }
+    }
+
+    function renderRiwayatView() {
+      const logs = AppState.db.attendance;
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-800">Riwayat Presensi Masuk</h2>
+            <p class="text-xs text-slate-500">Log catatan presensi harian seluruh siswa.</p>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Tanggal</th>
+                  <th class="px-4 py-3">NIS</th>
+                  <th class="px-4 py-3">Nama Siswa</th>
+                  <th class="px-4 py-3 text-center">Kelas</th>
+                  <th class="px-4 py-3 text-center">Status</th>
+                  <th class="px-4 py-3">Keterangan</th>
+                  <th class="px-4 py-3">Input Oleh</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${logs.length === 0 ? `
+                  <tr><td colspan="7" class="text-center py-8 text-slate-400">Belum ada riwayat kehadiran.</td></tr>
+                ` : logs.slice(0, 50).map(a => `
+                  <tr class="hover:bg-slate-50 transition">
+                    <td class="px-4 py-2.5 text-xs font-medium text-slate-500">${a.date}</td>
+                    <td class="px-4 py-2.5 text-xs font-mono">${a.nis}</td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-800">${a.name}</td>
+                    <td class="px-4 py-2.5 text-center font-bold text-blue-700">${a.classId}</td>
+                    <td class="px-4 py-2.5 text-center font-bold">${a.status}</td>
+                    <td class="px-4 py-2.5 text-xs text-slate-500">${a.note || '-'}</td>
+                    <td class="px-4 py-2.5 text-xs text-slate-600">${a.inputBy}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMasterUsersView() {
+      const users = AppState.db.users;
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-800">Daftar Akun Pengguna</h2>
+            <p class="text-xs text-slate-500">Kelola akun Waka Kesiswaan dan Wali Kelas.</p>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Nama Lengkap</th>
+                  <th class="px-4 py-3">Username</th>
+                  <th class="px-4 py-3">Role</th>
+                  <th class="px-4 py-3">Kelas Diampu</th>
+                  <th class="px-4 py-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${users.map(u => `
+                  <tr class="hover:bg-slate-50 transition">
+                    <td class="px-4 py-2.5 font-semibold text-slate-800">${u.fullName}</td>
+                    <td class="px-4 py-2.5 font-mono text-xs text-blue-700">${u.displayUsername || u.username}</td>
+                    <td class="px-4 py-2.5 text-xs uppercase font-bold">${u.role}</td>
+                    <td class="px-4 py-2.5 font-bold">${u.assignedClass}</td>
+                    <td class="px-4 py-2.5 text-center">
+                      <span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">${u.status}</span>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMasterWaliView() {
+      return renderMasterUsersView();
+    }
+
+    function renderMasterKelasView() {
+      return `
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <h2 class="text-lg font-bold text-slate-800">Daftar 17 Rombel SMP Sunan Ampel Poncokusumo</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 mt-4">
+            ${AppState.db.classes.map(c => `
+              <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl text-center">
+                <div class="text-base font-black text-blue-900">${c.id}</div>
+                <div class="text-[10px] text-blue-600">Tingkat ${c.grade}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLogsView() {
+      const logs = AppState.db.logs;
+      const targetDate = AppState.filters.logsDate || AppState.filters.inputDate || getLocalDateString();
+
+      const submissionStatus = AppState.db.classes.map(c => {
+        const classAtt = AppState.db.attendance.filter(a => a.classId === c.id && a.date === targetDate);
+        const isSubmitted = classAtt.length > 0;
+        const submitter = isSubmitted ? (classAtt[0].inputBy || 'Wali Kelas') : '-';
+        const totalStudents = isSubmitted ? classAtt.length : 0;
+
+        return {
+          classId: c.id,
+          className: c.name,
+          isSubmitted,
+          submitter,
+          totalStudents
+        };
+      });
+
+      const submittedCount = submissionStatus.filter(s => s.isSubmitted).length;
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">Log Aktivitas & Status Input Wali Kelas</h2>
+              <p class="text-xs text-slate-500">Pemantauan progres pengisian presensi harian 17 Rombel dan catatan aktivitas sistem.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs font-bold text-slate-600">Tanggal Pantau:</label>
+              <input type="date" value="${targetDate}" onchange="AppState.filters.logsDate = this.value; renderApp();" class="px-3 py-1.5 border border-slate-300 rounded-xl text-xs font-bold outline-none bg-slate-50 focus:bg-white" />
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 class="font-bold text-slate-800 text-base">Status Pengisian Presensi (${targetDate})</h3>
+                <p class="text-xs text-slate-500">Merekap Wali Kelas mana yang sudah/belum menginput presensi pada tanggal terpilih.</p>
+              </div>
+              <div class="px-3 py-1.5 bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold rounded-xl flex items-center gap-2">
+                <span>Progres:</span>
+                <span class="px-2 py-0.5 bg-blue-600 text-white rounded-md text-[11px] font-black">${submittedCount} / 17 Rombel</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              ${submissionStatus.map(s => `
+                <div class="p-3.5 rounded-xl border ${s.isSubmitted ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'} transition flex flex-col justify-between space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="font-black text-sm text-slate-800">Kelas ${s.classId}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${s.isSubmitted ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}">
+                      ${s.isSubmitted ? 'Sudah Diisi' : 'Belum Diisi'}
+                    </span>
+                  </div>
+                  <div class="text-xs text-slate-600">
+                    <span class="text-[10px] text-slate-400 block uppercase font-semibold">Penginput:</span>
+                    <span class="font-semibold text-slate-800 truncate block">${s.submitter}</span>
+                  </div>
+                  ${s.isSubmitted ? `<div class="text-[10px] text-emerald-700 font-bold">${s.totalStudents} siswa tercatat</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 bg-slate-50 border-b border-slate-200 font-bold text-slate-700 text-xs uppercase tracking-wider">
+              Riwayat Transaksi System (Activity Logs Terbaru)
+            </div>
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Waktu</th>
+                  <th class="px-4 py-3">Pengguna</th>
+                  <th class="px-4 py-3">Aksi</th>
+                  <th class="px-4 py-3">Target Kelas</th>
+                  <th class="px-4 py-3">Rincian</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${logs.length === 0 ? `
+                  <tr><td colspan="5" class="text-center py-8 text-slate-400">Belum ada catatan log aktivitas.</td></tr>
+                ` : logs.map(l => `
+                  <tr class="hover:bg-slate-50 transition">
+                    <td class="px-4 py-2.5 text-xs text-slate-500 font-mono">${l.timestamp}</td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-800">${l.username}</td>
+                    <td class="px-4 py-2.5 font-bold text-blue-700 text-xs">${l.action}</td>
+                    <td class="px-4 py-2.5 font-bold text-xs">${l.targetClass || '-'}</td>
+                    <td class="px-4 py-2.5 text-xs text-slate-600">${l.details}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadInitialData();
+    });
+  </script>
+</body>
+</html>
