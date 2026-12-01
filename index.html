@@ -166,6 +166,54 @@
       animation: fadeIn 0.18s ease-out forwards;
     }
   </style>
+
+    <script>
+    // Tempelkan Web App URL (/exec) SIKESIS Anda di bawah ini:
+    const SIKESIS_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbzKiNZnAQ7uxRe4K8hlM8T48EUfSmabVhsGwJ2Zc4BoVx_aKGScmf1c5X0CalOF1Eq_/exec';
+
+    (function initAppsScriptBridge() {
+      if (typeof window.google !== 'undefined' && window.google.script && window.google.script.run) {
+        return;
+      }
+      function createRunner(successCb, failureCb) {
+        return new Proxy({}, {
+          get: function(target, prop) {
+            if (prop === 'withSuccessHandler') {
+              return function(fn) { return createRunner(fn, failureCb); };
+            }
+            if (prop === 'withFailureHandler') {
+              return function(fn) { return createRunner(successCb, fn); };
+            }
+            return function() {
+              const args = Array.from(arguments);
+              if (!SIKESIS_GAS_API_URL || !SIKESIS_GAS_API_URL.startsWith('https://script.google.com/')) {
+                if (failureCb) failureCb(new Error('URL Web App Apps Script (/exec) belum diatur di index.html'));
+                return;
+              }
+              fetch(SIKESIS_GAS_API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: String(prop), args: args }),
+                redirect: 'follow'
+              })
+              .then(function(res) { return res.text(); })
+              .then(function(txt) {
+                const data = JSON.parse(txt);
+                if (successCb) successCb(data);
+              })
+              .catch(function(err) {
+                if (failureCb) failureCb(err);
+              });
+            };
+          }
+        });
+      }
+      window.google = window.google || {};
+      window.google.script = {
+        get run() { return createRunner(null, null); }
+      };
+    })();
+  </script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen">
   <div id="app-root"></div>
