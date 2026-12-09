@@ -1311,79 +1311,46 @@
         });
       });
 
-      btn.disabled = true;
-      btn.innerText = 'Menyimpan Presensi...';
-
-      const syncToSpreadsheet = (showSuccessToast = true) => {
-        if (isServerConnected()) {
-          callBackendApi(
-            'saveAttendanceBatch',
-            [records, AppState.currentUser.fullName, AppState.currentUser.role],
-            (res) => {
-              btn.disabled = false;
-              btn.innerText = 'SIMPAN KEHADIRAN';
-              if (res && res.success) {
-                if (showSuccessToast) showToast(res.message);
-                records.forEach(rec => {
-                  const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
-                  if (idx >= 0) {
-                    AppState.db.attendance[idx] = rec;
-                  } else {
-                    AppState.db.attendance.push(rec);
-                  }
-                });
-                saveDbToLocalStorage();
-                renderApp();
-              } else if (showSuccessToast) {
-                showToast(res ? res.error : 'Gagal menyimpan ke Spreadsheet', 'error');
-              }
-            },
-            (err) => {
-              btn.disabled = false;
-              btn.innerText = 'SIMPAN KEHADIRAN';
-              if (showSuccessToast) showToast('Kesalahan jaringan: ' + err.message, 'error');
-            }
-          );
+      // 1. OPTIMISTIC UI UPDATE (Langsung tersimpan di layar & cache lokal < 50ms)
+      records.forEach(rec => {
+        const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+        if (idx >= 0) {
+          AppState.db.attendance[idx] = rec;
         } else {
-          setTimeout(() => {
-            records.forEach(rec => {
-              const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
-              if (idx >= 0) {
-                AppState.db.attendance[idx] = rec;
-              } else {
-                AppState.db.attendance.push(rec);
-              }
-            });
-            saveDbToLocalStorage();
-            btn.disabled = false;
-            btn.innerText = 'SIMPAN KEHADIRAN';
-            if (showSuccessToast) showToast('Kehadiran berhasil disimpan secara lokal!');
-            renderApp();
-          }, 300);
+          AppState.db.attendance.push(rec);
         }
-      };
+      });
+      saveDbToLocalStorage();
 
+      // Beri feedback sukses seketika kepada pengguna tanpa mengunci layar
+      showToast(`⚡ Presensi kelas ${classVal} berhasil disimpan!`);
+      renderApp();
+
+      // 2. SINKRONISASI LATAR BELAKANG KE CLOUD & SPREADSHEET (Non-Blocking)
       if (window.cloudDb && window.cloudAuth?.currentUser) {
-        window.saveAttendanceToCloud(records).then(() => {
-          records.forEach(rec => {
-            const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
-            if (idx >= 0) {
-              AppState.db.attendance[idx] = rec;
-            } else {
-              AppState.db.attendance.push(rec);
+        window.saveAttendanceToCloud(records).catch(err => console.warn('Cloud sync warning:', err));
+      }
+
+      if (isServerConnected()) {
+        AppState.isSyncing = true;
+        updateSyncIndicator();
+
+        callBackendApi(
+          'saveAttendanceBatch',
+          [records, AppState.currentUser.fullName, AppState.currentUser.role],
+          (res) => {
+            AppState.isSyncing = false;
+            updateSyncIndicator();
+            if (!res || !res.success) {
+              showToast('⚠️ Peringatan sinkronisasi Spreadsheet: ' + (res ? res.error : 'Gagal'), 'warning');
             }
-          });
-          saveDbToLocalStorage();
-          syncToSpreadsheet(false);
-          btn.disabled = false;
-          btn.innerText = 'SIMPAN KEHADIRAN';
-          showToast(`⚡ Presensi kelas ${classVal} tersimpan secepat kilat!`);
-          renderApp();
-        }).catch(() => {
-          syncToSpreadsheet(true);
-        });
-      } else {
-        syncToSpreadsheet(true);
+          },
+          (err) => {
+            AppState.isSyncing = false;
+            updateSyncIndicator();
+            showToast('⚠️ Tersimpan di HP/Laptop, gagal kirim ke Spreadsheet: ' + err.message, 'warning');
+          }
+        );
       }
     }
 
