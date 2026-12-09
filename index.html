@@ -27,8 +27,8 @@
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // =========================================================================
-    // TEMPELKAN URL WEB APP GOOGLE APPS SCRIPT ANDA DI BAWAH INI
-    // Agar Custom Domain (sikesis.essapo.sch.id) bisa sinkron ke Spreadsheet
+    // URL WEB APP GOOGLE APPS SCRIPT ANDA
+    // Agar Custom Domain (sikesis.essapo.sch.id) sinkron ke Spreadsheet
     // =========================================================================
     window.GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzKiNZnAQ7uxRe4K8hlM8T48EUfSmabVhsGwJ2Zc4BoVx_aKGScmf1c5X0CalOF1Eq_/exec";
 
@@ -205,6 +205,8 @@
       currentUser: null,
       currentView: 'dashboard',
       isSyncing: false,
+      pendingLoginCreds: null,
+      deviceId: '',
       db: {
         settings: {
           schoolName: 'SMP Sunan Ampel Poncokusumo',
@@ -221,7 +223,23 @@
         users: [
           { id: 'u-admin1', username: 'admin', password: 'admin', fullName: 'Super Admin', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
           { id: 'u-admin2', username: 'waka', password: 'waka', fullName: 'Ibu Alfi Shofia Jawahiroh, S.Pd', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
-          { id: 'u-7a', username: 'wali7a', password: 'wali7a', fullName: 'Ibu Zakiyatun Nafsiyah, S.Pd', role: 'wali_kelas', assignedClass: '7A', status: 'Aktif' }
+          { id: 'u-7a', username: 'wali7a', password: 'wali7a', fullName: 'Ibu Zakiyatun Nafsiyah, S.Pd', role: 'wali_kelas', assignedClass: '7A', status: 'Aktif' },
+          { id: 'u-7b', username: 'wali7b', password: 'wali7b', fullName: 'Ibu Lutfi Laila Idha Akmal, S.Pd', role: 'wali_kelas', assignedClass: '7B', status: 'Aktif' },
+          { id: 'u-7c', username: 'wali7c', password: 'wali7c', fullName: 'Bapak gibran Haykal Fadli, S.Pd', role: 'wali_kelas', assignedClass: '7C', status: 'Aktif' },
+          { id: 'u-7d', username: 'wali7d', password: 'wali7d', fullName: 'Ibu Fauziah, S.Pd', role: 'wali_kelas', assignedClass: '7D', status: 'Aktif' },
+          { id: 'u-7e', username: 'wali7e', password: 'wali7e', fullName: 'Ibu Febiya Anjani Putri, S.Pd', role: 'wali_kelas', assignedClass: '7E', status: 'Aktif' },
+          { id: 'u-7f', username: 'wali7f', password: 'wali7f', fullName: 'Bapak Dani Sanaya Majdi, S.Hum', role: 'wali_kelas', assignedClass: '7F', status: 'Aktif' },
+          { id: 'u-8a', username: 'wali8a', password: 'wali8a', fullName: 'Bapak Wahyu Saputra, S.Pd', role: 'wali_kelas', assignedClass: '8A', status: 'Aktif' },
+          { id: 'u-8b', username: 'wali8b', password: 'wali8b', fullName: 'Bapak M. Sholeh', role: 'wali_kelas', assignedClass: '8B', status: 'Aktif' },
+          { id: 'u-8c', username: 'wali8c', password: 'wali8c', fullName: 'Ibu Nurul Ma\'rifa, S.Pd', role: 'wali_kelas', assignedClass: '8C', status: 'Aktif' },
+          { id: 'u-8d', username: 'wali8d', password: 'wali8d', fullName: 'Ibu Dini Amalia Wardani, S.Pd', role: 'wali_kelas', assignedClass: '8D', status: 'Aktif' },
+          { id: 'u-8e', username: 'wali8e', password: 'wali8e', fullName: 'Ibu Marlianah, S.Ag', role: 'wali_kelas', assignedClass: '8E', status: 'Aktif' },
+          { id: 'u-8f', username: 'wali8f', password: 'wali8f', fullName: 'Bapak Abdus Shomad, S.Pd', role: 'wali_kelas', assignedClass: '8F', status: 'Aktif' },
+          { id: 'u-9a', username: 'wali9a', password: 'wali9a', fullName: 'Bapak Nailur Rifat Al Khilmy', role: 'wali_kelas', assignedClass: '9A', status: 'Aktif' },
+          { id: 'u-9b', username: 'wali9b', password: 'wali9b', fullName: 'Bapak Zafrulloh Azmi Aziz, S.Pd', role: 'wali_kelas', assignedClass: '9B', status: 'Aktif' },
+          { id: 'u-9c', username: 'wali9c', password: 'wali9c', fullName: 'Bapak Idris Habibi', role: 'wali_kelas', assignedClass: '9C', status: 'Aktif' },
+          { id: 'u-9d', username: 'wali9d', password: 'wali9d', fullName: 'Ibu Siti Zakiyah, S.Pd', role: 'wali_kelas', assignedClass: '9D', status: 'Aktif' },
+          { id: 'u-9e', username: 'wali9e', password: 'wali9e', fullName: 'Ibu Lutfi Nurikha, S.Pd', role: 'wali_kelas', assignedClass: '9E', status: 'Aktif' }
         ],
         teachers: [],
         classes: [
@@ -266,7 +284,38 @@
     };
 
     const DB_CACHE_KEY = 'sikesis_db_cache_v2';
-    const SESSION_KEY = 'sikesis_user_session';
+    const SESSION_KEY = 'sikesis_trusted_device_session_v1';
+    const DEVICE_ID_KEY = 'sikesis_device_fingerprint_v1';
+
+    /**
+     * Membuat & membaca ID Unik Perangkat (Device Fingerprint)
+     * Agar browser HP/Laptop guru dikenali dan terkunci otomatis
+     */
+    function getOrCreateDeviceId() {
+      try {
+        let devId = localStorage.getItem(DEVICE_ID_KEY);
+        if (!devId) {
+          const rawSig = [
+            navigator.userAgent,
+            navigator.language,
+            screen.width + 'x' + screen.height,
+            Intl.DateTimeFormat().resolvedOptions().timeZone
+          ].join('|');
+          let hash = 0;
+          for (let i = 0; i < rawSig.length; i++) {
+            hash = ((hash << 5) - hash) + rawSig.charCodeAt(i);
+            hash |= 0;
+          }
+          devId = 'DEV-' + Math.abs(hash).toString(16).toUpperCase() + '-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+          localStorage.setItem(DEVICE_ID_KEY, devId);
+        }
+        AppState.deviceId = devId;
+        return devId;
+      } catch (e) {
+        AppState.deviceId = 'DEV-LOCAL';
+        return 'DEV-LOCAL';
+      }
+    }
 
     function cleanStr(val) {
       if (val === null || val === undefined) return '';
@@ -275,10 +324,8 @@
 
     /**
      * JEMBATAN PEMANGGIL API UNIVERSAL (GAS INTERNAL & CUSTOM DOMAIN)
-     * Selaras dengan struktur doPost(e) pada Code.gs: { action: '...', args: [...] }
      */
     function callBackendApi(action, args = [], onSuccess = null, onFailure = null) {
-      // 1. Jika dibuka langsung lewat link script.google.com
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         let runner = google.script.run;
         if (onSuccess) runner = runner.withSuccessHandler(onSuccess);
@@ -290,7 +337,6 @@
         return;
       }
 
-      // 2. Jika dibuka lewat Custom Domain (sikesis.essapo.sch.id) / GitHub Pages
       if (window.GAS_WEBAPP_URL && !window.GAS_WEBAPP_URL.includes('GANTI_DENGAN_ID')) {
         fetch(window.GAS_WEBAPP_URL, {
           method: 'POST',
@@ -383,12 +429,16 @@
 
     function saveSession(user) {
       try {
+        const devId = getOrCreateDeviceId();
         localStorage.setItem(SESSION_KEY, JSON.stringify({
           username: user.username,
-          password: user.password
+          password: user.password,
+          userProfile: user,
+          deviceId: devId,
+          lockedAt: new Date().toISOString()
         }));
       } catch (e) {
-        console.warn('Gagal menyimpan sesi:', e);
+        console.warn('Gagal menyimpan sesi perangkat:', e);
       }
     }
 
@@ -396,20 +446,26 @@
       try {
         localStorage.removeItem(SESSION_KEY);
       } catch (e) {
-        console.warn('Gagal menghapus sesi:', e);
+        console.warn('Gagal menghapus sesi perangkat:', e);
       }
     }
 
     function checkSavedSession() {
       try {
+        const currentDevId = getOrCreateDeviceId();
         const saved = localStorage.getItem(SESSION_KEY);
         if (!saved) return false;
         const creds = JSON.parse(saved);
-        if (!creds || !creds.username || !creds.password) return false;
+        if (!creds || !creds.username) return false;
+
+        // Validasi kecocokan perangkat
+        if (creds.deviceId && creds.deviceId !== currentDevId) {
+          return false;
+        }
 
         const foundUser = AppState.db.users.find(u => {
           return cleanStr(u.username).toLowerCase() === cleanStr(creds.username).toLowerCase() &&
-                 cleanStr(u.password) === creds.password &&
+                 cleanStr(u.password) === cleanStr(creds.password) &&
                  u.status === 'Aktif';
         });
 
@@ -417,8 +473,14 @@
           AppState.currentUser = foundUser;
           return true;
         }
+
+        // Jika sinkronisasi awal belum selesai namun perangkat sudah terkunci dengan profil valid
+        if (AppState.isSyncing && creds.userProfile && creds.userProfile.username) {
+          AppState.currentUser = creds.userProfile;
+          return true;
+        }
       } catch (e) {
-        console.warn('Gagal memeriksa sesi:', e);
+        console.warn('Gagal memeriksa sesi perangkat:', e);
       }
       return false;
     }
@@ -452,16 +514,19 @@
 
     /**
      * STRATEGI MUAT STALE-WHILE-REVALIDATE:
-     * 1. Render halaman secara instan menggunakan cache lokal (<200ms).
+     * 1. Render halaman secara instan menggunakan cache lokal atau sesi perangkat terkunci (<50ms).
      * 2. Sinkronisasi dari server Google Apps Script di latar belakang.
      */
     function loadInitialData() {
+      getOrCreateDeviceId();
       const hasLocalCache = loadDbFromLocalStorage();
+      if (isServerConnected()) {
+        AppState.isSyncing = true;
+      }
       checkSavedSession();
       renderApp();
 
       if (isServerConnected()) {
-        AppState.isSyncing = true;
         updateSyncIndicator();
 
         callBackendApi(
@@ -484,15 +549,42 @@
               });
 
               saveDbToLocalStorage();
-              checkSavedSession();
+
+              // Verifikasi ulang sesi perangkat terhadap data terbaru Spreadsheet
+              const wasLoggedIn = !!AppState.currentUser;
+              const stillValid = checkSavedSession();
+              if (wasLoggedIn && !stillValid) {
+                clearSession();
+                AppState.currentUser = null;
+                showToast('Sesi perangkat kedaluwarsa karena password akun telah diubah.', 'warning');
+              }
+
+              if (AppState.pendingLoginCreds && !AppState.currentUser) {
+                const { username, password } = AppState.pendingLoginCreds;
+                AppState.pendingLoginCreds = null;
+                executeLoginCheck(username, password, true);
+                return;
+              }
+
               renderApp();
-            } else if (!hasLocalCache) {
-              showToast(res ? res.error : 'Gagal memuat data dari spreadsheet', 'error');
+            } else {
+              if (AppState.pendingLoginCreds) {
+                AppState.pendingLoginCreds = null;
+                resetLoginButton();
+              }
+              if (!hasLocalCache) {
+                showToast(res ? res.error : 'Gagal memuat data dari spreadsheet', 'error');
+              }
             }
           },
           (err) => {
             AppState.isSyncing = false;
             updateSyncIndicator();
+            if (AppState.pendingLoginCreds) {
+              AppState.pendingLoginCreds = null;
+              resetLoginButton();
+              showToast('Gagal terhubung ke server Spreadsheet. Periksa koneksi internet.', 'error');
+            }
             console.warn('Background sync failed:', err.message);
             if (!hasLocalCache) {
               showToast('Koneksi ke spreadsheet offline, menggunakan data lokal.', 'warning');
@@ -513,16 +605,15 @@
       }
     }
 
-    function handleLogin(event) {
-      event.preventDefault();
-      const usernameInput = cleanStr(document.getElementById('login-username').value).toLowerCase();
-      const passwordInput = cleanStr(document.getElementById('login-password').value);
-
-      if (!usernameInput || !passwordInput) {
-        showToast('Username dan password wajib diisi!', 'error');
-        return;
+    function resetLoginButton() {
+      const btn = document.getElementById('btn-login-submit');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = 'MASUK & KUNCI PERANGKAT';
       }
+    }
 
+    function executeLoginCheck(usernameInput, passwordInput, isFinalCheck = false) {
       const foundUser = AppState.db.users.find(u => {
         const dbUsername = cleanStr(u.username).toLowerCase();
         const dbPassword = cleanStr(u.password);
@@ -533,19 +624,50 @@
         AppState.currentUser = foundUser;
         AppState.currentView = 'dashboard';
         saveSession(foundUser);
-        showToast(`Selamat datang, ${foundUser.fullName}!`);
+        showToast(`Perangkat terkunci! Selamat datang, ${foundUser.fullName}`);
         renderApp();
-      } else {
-        showToast('Username atau password salah! Pastikan data pada Sheet Users sudah sesuai.', 'error');
+        return;
       }
+
+      if (AppState.isSyncing && !isFinalCheck) {
+        AppState.pendingLoginCreds = { username: usernameInput, password: passwordInput };
+        const btn = document.getElementById('btn-login-submit');
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '⏳ Memverifikasi akun dari server...';
+        }
+        return;
+      }
+
+      resetLoginButton();
+      showToast('Username atau password salah! Pastikan sesuai dengan data pada Sheet Users.', 'error');
+    }
+
+    function handleLogin(event) {
+      event.preventDefault();
+      const usernameInput = cleanStr(document.getElementById('login-username').value).toLowerCase();
+      const passwordInput = cleanStr(document.getElementById('login-password').value);
+
+      if (!usernameInput || !passwordInput) {
+        showToast('Username dan password wajib diisi!', 'error');
+        return;
+      }
+
+      executeLoginCheck(usernameInput, passwordInput, false);
     }
 
     function handleLogout() {
-      clearSession();
-      AppState.currentUser = null;
-      AppState.currentView = 'login';
-      renderApp();
-      showToast('Anda telah keluar dari aplikasi.');
+      showConfirmModal(
+        'Keluar & Lepas Kunci Perangkat',
+        'Perangkat ini saat ini terkunci otomatis untuk akun Anda. Jika keluar, Anda perlu memasukkan username dan password kembali saat membuka aplikasi. Lanjutkan?',
+        () => {
+          clearSession();
+          AppState.currentUser = null;
+          AppState.currentView = 'login';
+          renderApp();
+          showToast('Kunci perangkat dilepas. Anda telah keluar.');
+        }
+      );
     }
 
     function getMonthOptions(includeAll = true) {
@@ -728,19 +850,21 @@
             <form onsubmit="handleLogin(event)" class="space-y-4">
               <div>
                 <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Username</label>
-                <input type="text" id="login-username" required placeholder="Masukkan username" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
+                <input type="text" id="login-username" required placeholder="Contoh: wali7a" autocomplete="username" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Password</label>
-                <input type="password" id="login-password" required placeholder="Masukkan password" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
+                <input type="password" id="login-password" required placeholder="Masukkan password" autocomplete="current-password" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-600 focus:bg-white text-sm outline-none transition" />
               </div>
-              <button type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 text-sm transition transform active:scale-98">
-                MASUK APLIKASI
+              <button type="submit" id="btn-login-submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 text-sm transition transform active:scale-98">
+                MASUK & KUNCI PERANGKAT
               </button>
             </form>
 
-            <div class="mt-6 pt-4 border-t border-slate-200 text-center text-xs text-slate-400">
-              Tahun Ajaran ${AppState.db.settings.academicYear} &bull; Semester ${AppState.db.settings.semester}
+            <div class="mt-6 pt-4 border-t border-slate-200 text-center text-xs text-slate-400 space-y-1">
+              <div>Tahun Ajaran ${AppState.db.settings.academicYear} &bull; Semester ${AppState.db.settings.semester}</div>
+              <div class="text-[11px] text-emerald-600 font-semibold">🔒 Perangkat akan otomatis terkunci setelah berhasil masuk</div>
+              ${!isServerConnected() ? `<div class="mt-2 p-2 bg-rose-50 border border-rose-200 rounded-lg text-[11px] text-rose-700 font-semibold">⚠️ URL Web App Apps Script belum dipasang di file Index.html</div>` : ''}
             </div>
           </div>
         </div>
@@ -802,9 +926,12 @@
             <div class="px-3 py-2 bg-blue-950/60 rounded-xl mb-3">
               <div class="text-xs font-bold truncate">${user.fullName}</div>
               <div class="text-[10px] text-blue-300 uppercase">${isAdmin ? 'Admin / Waka' : 'Wali Kelas ' + user.assignedClass}</div>
+              <div class="text-[9px] text-emerald-300 mt-1 flex items-center gap-1">
+                <span>🔒 Perangkat Terkunci (${AppState.deviceId || 'Aktif'})</span>
+              </div>
             </div>
             <button onclick="handleLogout()" class="w-full py-2 bg-rose-600/90 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-2">
-              <span>Keluar</span> 🚪
+              <span>Keluar & Lepas Kunci</span> 🚪
             </button>
           </div>
         </aside>
@@ -821,6 +948,9 @@
             <span class="hidden md:inline-block px-2.5 py-1 bg-blue-50 text-blue-700 font-bold text-xs rounded-full border border-blue-200">
               TA ${AppState.db.settings.academicYear} &bull; ${AppState.db.settings.semester}
             </span>
+            <span class="hidden lg:inline-flex px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold rounded-full items-center gap-1" title="ID Perangkat: ${AppState.deviceId}">
+              🔒 Perangkat Terkunci
+            </span>
             <span id="cloud-status-badge" class="hidden sm:inline-flex px-2 py-0.5 ${isConnected ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-200'} text-[11px] font-semibold rounded-full border items-center gap-1">
               ${isConnected ? '☁️ Terhubung Spreadsheet' : '💾 Mode Lokal'}
             </span>
@@ -829,10 +959,13 @@
             </span>
           </div>
 
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2 md:gap-3">
             <span class="text-xs text-slate-600 hidden sm:inline">Masuk sebagai: <b>${user.fullName}</b></span>
             <button onclick="changeView('input-kehadiran')" class="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-md shadow-blue-600/20 transition flex items-center gap-1.5">
               <span>+ Absen Hari Ini</span>
+            </button>
+            <button onclick="handleLogout()" class="md:hidden bg-rose-100 text-rose-700 px-2.5 py-1.5 rounded-lg text-xs font-bold">
+              Keluar
             </button>
           </div>
         </header>
@@ -1272,7 +1405,6 @@
     }
 
     function submitAttendanceBatch() {
-      const btn = document.getElementById('btn-save-attendance');
       const dateVal = document.getElementById('input-date').value;
       const classVal = document.getElementById('input-class').value;
 
