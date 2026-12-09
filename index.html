@@ -13,7 +13,7 @@
 
   <!-- ========================================================
        FIREBASE MODULAR SDK (CLOUDFIRESTORE & AUTHENTICATION)
-       Sistem Penyimpanan Presensi Realtime (<300ms)
+       Sistem Penyimpanan Presensi Ultra-Cepat Sub-Detik (<300ms)
        ======================================================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
@@ -26,42 +26,64 @@
       onSnapshot 
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-    const FIREBASE_CONFIG = {
-      apiKey: "AIzaSyCfpR53lb_ctT0wB0VkLorCB2fJGmoK8JQ",
-      authDomain: "sikesis-smp-poncokusumo.firebaseapp.com",
-      projectId: "sikesis-smp-poncokusumo",
-      storageBucket: "sikesis-smp-poncokusumo.firebasestorage.app",
-      messagingSenderId: "846096320876",
-      appId: "1:846096320876:web:c674075c3a27cae8a78b49"
+    // =========================================================================
+    // TEMPELKAN URL WEB APP GOOGLE APPS SCRIPT ANDA DI BAWAH INI
+    // Agar Custom Domain (sikesis.essapo.sch.id) bisa sinkron ke Spreadsheet
+    // =========================================================================
+    window.GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzKiNZnAQ7uxRe4K8hlM8T48EUfSmabVhsGwJ2Zc4BoVx_aKGScmf1c5X0CalOF1Eq_/exec";
+
+    /**
+     * KONFIGURASI FIREBASE PROYEK ANDA (OPSIONAL)
+     */
+    const FIREBASE_MANUAL_CONFIG = {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
     };
 
-    window.appId = 'sikesis-smp-poncokusumo';
+    let activeFirebaseConfig = null;
+    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+      try {
+        activeFirebaseConfig = JSON.parse(__firebase_config);
+      } catch (e) {
+        console.warn("Gagal parsing global __firebase_config:", e);
+      }
+    } else if (FIREBASE_MANUAL_CONFIG.apiKey && FIREBASE_MANUAL_CONFIG.apiKey !== "") {
+      activeFirebaseConfig = FIREBASE_MANUAL_CONFIG;
+    }
+
+    window.appId = typeof __app_id !== 'undefined' ? __app_id : (activeFirebaseConfig?.projectId || 'sikesis-smp-poncokusumo');
     window.isCloudActive = false;
 
-    try {
-      const app = initializeApp(FIREBASE_CONFIG);
-      window.cloudDb = getFirestore(app);
-      window.cloudAuth = getAuth(app);
+    if (activeFirebaseConfig) {
+      try {
+        const app = initializeApp(activeFirebaseConfig);
+        window.cloudDb = getFirestore(app);
+        window.cloudAuth = getAuth(app);
 
-      const initAuth = async () => {
-        try {
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(window.cloudAuth, __initial_auth_token);
-          } else {
-            await signInAnonymously(window.cloudAuth);
+        const initAuth = async () => {
+          try {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+              await signInWithCustomToken(window.cloudAuth, __initial_auth_token);
+            } else {
+              await signInAnonymously(window.cloudAuth);
+            }
+            window.cloudUser = window.cloudAuth.currentUser;
+            window.isCloudActive = true;
+            window.listenCloudAttendance();
+            updateCloudStatusUI();
+          } catch (authErr) {
+            console.warn("Autentikasi Firebase gagal:", authErr);
           }
-          window.cloudUser = window.cloudAuth.currentUser;
-          window.isCloudActive = true;
-          window.listenCloudAttendance();
-          updateCloudStatusUI();
-        } catch (authErr) {
-          console.warn("Autentikasi Firebase:", authErr);
-        }
-      };
+        };
 
-      initAuth();
-    } catch (err) {
-      console.warn("Inisialisasi Firebase SDK:", err);
+        initAuth();
+      } catch (err) {
+        console.warn("Gagal inisialisasi Firebase SDK:", err);
+      }
     }
 
     window.listenCloudAttendance = function() {
@@ -88,7 +110,7 @@
             renderApp();
           }
         }, (err) => {
-          console.error("Firestore listener error:", err);
+          console.error("Gagal mendengarkan perubahan Firestore:", err);
         });
       } catch (e) {
         console.error("Listener error:", e);
@@ -109,7 +131,7 @@
         await Promise.all(promises);
         return true;
       } catch (err) {
-        console.error("Simpan ke Firestore gagal:", err);
+        console.error("Gagal menyimpan ke Firestore:", err);
         return false;
       }
     };
@@ -163,57 +185,9 @@
       to { opacity: 1; transform: translateY(0); }
     }
     .animate-fade-in {
-      animation: fadeIn 0.18s ease-out forwards;
+      animation: fadeIn 0.2s ease-out forwards;
     }
   </style>
-
-    <script>
-    // Tempelkan Web App URL (/exec) SIKESIS Anda di bawah ini:
-    const SIKESIS_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbzKiNZnAQ7uxRe4K8hlM8T48EUfSmabVhsGwJ2Zc4BoVx_aKGScmf1c5X0CalOF1Eq_/exec';
-
-    (function initAppsScriptBridge() {
-      if (typeof window.google !== 'undefined' && window.google.script && window.google.script.run) {
-        return;
-      }
-      function createRunner(successCb, failureCb) {
-        return new Proxy({}, {
-          get: function(target, prop) {
-            if (prop === 'withSuccessHandler') {
-              return function(fn) { return createRunner(fn, failureCb); };
-            }
-            if (prop === 'withFailureHandler') {
-              return function(fn) { return createRunner(successCb, fn); };
-            }
-            return function() {
-              const args = Array.from(arguments);
-              if (!SIKESIS_GAS_API_URL || !SIKESIS_GAS_API_URL.startsWith('https://script.google.com/')) {
-                if (failureCb) failureCb(new Error('URL Web App Apps Script (/exec) belum diatur di index.html'));
-                return;
-              }
-              fetch(SIKESIS_GAS_API_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: String(prop), args: args }),
-                redirect: 'follow'
-              })
-              .then(function(res) { return res.text(); })
-              .then(function(txt) {
-                const data = JSON.parse(txt);
-                if (successCb) successCb(data);
-              })
-              .catch(function(err) {
-                if (failureCb) failureCb(err);
-              });
-            };
-          }
-        });
-      }
-      window.google = window.google || {};
-      window.google.script = {
-        get run() { return createRunner(null, null); }
-      };
-    })();
-  </script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen">
   <div id="app-root"></div>
@@ -247,23 +221,7 @@
         users: [
           { id: 'u-admin1', username: 'admin', password: 'admin', fullName: 'Super Admin', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
           { id: 'u-admin2', username: 'waka', password: 'waka', fullName: 'Ibu Alfi Shofia Jawahiroh, S.Pd', role: 'admin', assignedClass: 'SEMUA', status: 'Aktif' },
-          { id: 'u-7a', username: 'wali7a', password: 'wali7a', fullName: 'Ibu Zakiyatun Nafsiyah, S.Pd', role: 'wali_kelas', assignedClass: '7A', status: 'Aktif' },
-          { id: 'u-7b', username: 'wali7b', password: 'wali7b', fullName: 'Ibu Lutfi Laila Idha Akmal, S.Pd', role: 'wali_kelas', assignedClass: '7B', status: 'Aktif' },
-          { id: 'u-7c', username: 'wali7c', password: 'wali7c', fullName: 'Bapak gibran Haykal Fadli, S.Pd', role: 'wali_kelas', assignedClass: '7C', status: 'Aktif' },
-          { id: 'u-7d', username: 'wali7d', password: 'wali7d', fullName: 'Ibu Fauziah, S.Pd', role: 'wali_kelas', assignedClass: '7D', status: 'Aktif' },
-          { id: 'u-7e', username: 'wali7e', password: 'wali7e', fullName: 'Ibu Febiya Anjani Putri, S.Pd', role: 'wali_kelas', assignedClass: '7E', status: 'Aktif' },
-          { id: 'u-7f', username: 'wali7f', password: 'wali7f', fullName: 'Bapak Dani Sanaya Majdi, S.Hum', role: 'wali_kelas', assignedClass: '7F', status: 'Aktif' },
-          { id: 'u-8a', username: 'wali8a', password: 'wali8a', fullName: 'Bapak Wahyu Saputra, S.Pd', role: 'wali_kelas', assignedClass: '8A', status: 'Aktif' },
-          { id: 'u-8b', username: 'wali8b', password: 'wali8b', fullName: 'Bapak M. Sholeh', role: 'wali_kelas', assignedClass: '8B', status: 'Aktif' },
-          { id: 'u-8c', username: 'wali8c', password: 'wali8c', fullName: 'Ibu Nurul Ma\'rifa, S.Pd', role: 'wali_kelas', assignedClass: '8C', status: 'Aktif' },
-          { id: 'u-8d', username: 'wali8d', password: 'wali8d', fullName: 'Ibu Dini Amalia Wardani, S.Pd', role: 'wali_kelas', assignedClass: '8D', status: 'Aktif' },
-          { id: 'u-8e', username: 'wali8e', password: 'wali8e', fullName: 'Ibu Marlianah, S.Ag', role: 'wali_kelas', assignedClass: '8E', status: 'Aktif' },
-          { id: 'u-8f', username: 'wali8f', password: 'wali8f', fullName: 'Bapak Abdus Shomad, S.Pd', role: 'wali_kelas', assignedClass: '8F', status: 'Aktif' },
-          { id: 'u-9a', username: 'wali9a', password: 'wali9a', fullName: 'Bapak Nailur Rifat Al Khilmy', role: 'wali_kelas', assignedClass: '9A', status: 'Aktif' },
-          { id: 'u-9b', username: 'wali9b', password: 'wali9b', fullName: 'Bapak Zafrulloh Azmi Aziz, S.Pd', role: 'wali_kelas', assignedClass: '9B', status: 'Aktif' },
-          { id: 'u-9c', username: 'wali9c', password: 'wali9c', fullName: 'Bapak Idris Habibi', role: 'wali_kelas', assignedClass: '9C', status: 'Aktif' },
-          { id: 'u-9d', username: 'wali9d', password: 'wali9d', fullName: 'Ibu Siti Zakiyah, S.Pd', role: 'wali_kelas', assignedClass: '9D', status: 'Aktif' },
-          { id: 'u-9e', username: 'wali9e', password: 'wali9e', fullName: 'Ibu Lutfi Nurikha, S.Pd', role: 'wali_kelas', assignedClass: '9E', status: 'Aktif' }
+          { id: 'u-7a', username: 'wali7a', password: 'wali7a', fullName: 'Ibu Zakiyatun Nafsiyah, S.Pd', role: 'wali_kelas', assignedClass: '7A', status: 'Aktif' }
         ],
         teachers: [],
         classes: [
@@ -307,12 +265,54 @@
       chartInstance: null
     };
 
-    const DB_CACHE_KEY = 'sikesis_cache_final';
+    const DB_CACHE_KEY = 'sikesis_db_cache_v2';
     const SESSION_KEY = 'sikesis_user_session';
 
     function cleanStr(val) {
       if (val === null || val === undefined) return '';
       return String(val).trim();
+    }
+
+    /**
+     * JEMBATAN PEMANGGIL API UNIVERSAL (GAS INTERNAL & CUSTOM DOMAIN)
+     * Selaras dengan struktur doPost(e) pada Code.gs: { action: '...', args: [...] }
+     */
+    function callBackendApi(action, args = [], onSuccess = null, onFailure = null) {
+      // 1. Jika dibuka langsung lewat link script.google.com
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        let runner = google.script.run;
+        if (onSuccess) runner = runner.withSuccessHandler(onSuccess);
+        if (onFailure) runner = runner.withFailureHandler(onFailure);
+        
+        if (typeof runner[action] === 'function') {
+          runner[action](...args);
+        }
+        return;
+      }
+
+      // 2. Jika dibuka lewat Custom Domain (sikesis.essapo.sch.id) / GitHub Pages
+      if (window.GAS_WEBAPP_URL && !window.GAS_WEBAPP_URL.includes('GANTI_DENGAN_ID')) {
+        fetch(window.GAS_WEBAPP_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: action, args: args })
+        })
+        .then(res => res.json())
+        .then(data => {
+          if (onSuccess) onSuccess(data);
+        })
+        .catch(err => {
+          if (onFailure) onFailure(err);
+          else console.warn(`API [${action}] error:`, err);
+        });
+      } else {
+        if (onFailure) onFailure(new Error('URL Web App Apps Script belum dipasang di Index.html'));
+      }
+    }
+
+    function isServerConnected() {
+      return (typeof google !== 'undefined' && google.script && google.script.run) ||
+             (window.GAS_WEBAPP_URL && !window.GAS_WEBAPP_URL.includes('GANTI_DENGAN_ID'));
     }
 
     function setPrintPageOrientation(orientation = 'portrait', margin = '12mm 15mm') {
@@ -418,7 +418,7 @@
           return true;
         }
       } catch (e) {
-        console.warn('Gagal verifikasi sesi:', e);
+        console.warn('Gagal memeriksa sesi:', e);
       }
       return false;
     }
@@ -430,7 +430,7 @@
           db: AppState.db
         }));
       } catch (e) {
-        console.warn("Storage penuh:", e);
+        console.warn("Storage full / unable to cache db:", e);
       }
     }
 
@@ -445,43 +445,60 @@
           }
         }
       } catch (e) {
-        console.warn("Gagal baca cache:", e);
+        console.warn("Gagal membaca cache lokal:", e);
       }
       return false;
     }
 
     /**
-     * ULTRA-FAST LOADING (STALE-WHILE-REVALIDATE)
-     * Langsung render instan dalam <150ms dari data lokal, lalu background sync.
+     * STRATEGI MUAT STALE-WHILE-REVALIDATE:
+     * 1. Render halaman secara instan menggunakan cache lokal (<200ms).
+     * 2. Sinkronisasi dari server Google Apps Script di latar belakang.
      */
     function loadInitialData() {
       const hasLocalCache = loadDbFromLocalStorage();
       checkSavedSession();
       renderApp();
 
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
+      if (isServerConnected()) {
         AppState.isSyncing = true;
         updateSyncIndicator();
 
-        google.script.run
-          .withSuccessHandler((res) => {
+        callBackendApi(
+          'getInitialData',
+          [],
+          (res) => {
             AppState.isSyncing = false;
             updateSyncIndicator();
             if (res && res.success) {
+              const localAttBackup = [...AppState.db.attendance];
               AppState.db = res.data;
+
+              localAttBackup.forEach(localAtt => {
+                const existsInSheet = AppState.db.attendance.some(
+                  a => a.studentId === localAtt.studentId && a.date === localAtt.date
+                );
+                if (!existsInSheet) {
+                  AppState.db.attendance.push(localAtt);
+                }
+              });
+
               saveDbToLocalStorage();
               checkSavedSession();
               renderApp();
             } else if (!hasLocalCache) {
               showToast(res ? res.error : 'Gagal memuat data dari spreadsheet', 'error');
             }
-          })
-          .withFailureHandler((err) => {
+          },
+          (err) => {
             AppState.isSyncing = false;
             updateSyncIndicator();
-            console.warn('Background sync off:', err.message);
-          })
-          .getInitialData();
+            console.warn('Background sync failed:', err.message);
+            if (!hasLocalCache) {
+              showToast('Koneksi ke spreadsheet offline, menggunakan data lokal.', 'warning');
+            }
+          }
+        );
       }
     }
 
@@ -519,7 +536,7 @@
         showToast(`Selamat datang, ${foundUser.fullName}!`);
         renderApp();
       } else {
-        showToast('Username atau password salah!', 'error');
+        showToast('Username atau password salah! Pastikan data pada Sheet Users sudah sesuai.', 'error');
       }
     }
 
@@ -528,7 +545,7 @@
       AppState.currentUser = null;
       AppState.currentView = 'login';
       renderApp();
-      showToast('Anda telah keluar.');
+      showToast('Anda telah keluar dari aplikasi.');
     }
 
     function getMonthOptions(includeAll = true) {
@@ -796,6 +813,7 @@
 
     function renderHeader() {
       const user = AppState.currentUser;
+      const isConnected = isServerConnected();
       return `
         <header class="bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between shadow-sm">
           <div class="flex items-center gap-2">
@@ -803,8 +821,8 @@
             <span class="hidden md:inline-block px-2.5 py-1 bg-blue-50 text-blue-700 font-bold text-xs rounded-full border border-blue-200">
               TA ${AppState.db.settings.academicYear} &bull; ${AppState.db.settings.semester}
             </span>
-            <span id="cloud-status-badge" class="hidden sm:inline-flex px-2 py-0.5 ${window.isCloudActive ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-200'} text-[11px] font-semibold rounded-full border items-center gap-1">
-              ${window.isCloudActive ? '⚡ Cloud Realtime' : '💾 Mode Lokal'}
+            <span id="cloud-status-badge" class="hidden sm:inline-flex px-2 py-0.5 ${isConnected ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-200'} text-[11px] font-semibold rounded-full border items-center gap-1">
+              ${isConnected ? '☁️ Terhubung Spreadsheet' : '💾 Mode Lokal'}
             </span>
             <span id="sync-indicator" class="hidden items-center gap-1.5 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-bold rounded-md animate-pulse">
               <span>🔄 Sinkronisasi...</span>
@@ -1296,6 +1314,55 @@
       btn.disabled = true;
       btn.innerText = 'Menyimpan Presensi...';
 
+      const syncToSpreadsheet = (showSuccessToast = true) => {
+        if (isServerConnected()) {
+          callBackendApi(
+            'saveAttendanceBatch',
+            [records, AppState.currentUser.fullName, AppState.currentUser.role],
+            (res) => {
+              btn.disabled = false;
+              btn.innerText = 'SIMPAN KEHADIRAN';
+              if (res && res.success) {
+                if (showSuccessToast) showToast(res.message);
+                records.forEach(rec => {
+                  const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+                  if (idx >= 0) {
+                    AppState.db.attendance[idx] = rec;
+                  } else {
+                    AppState.db.attendance.push(rec);
+                  }
+                });
+                saveDbToLocalStorage();
+                renderApp();
+              } else if (showSuccessToast) {
+                showToast(res ? res.error : 'Gagal menyimpan ke Spreadsheet', 'error');
+              }
+            },
+            (err) => {
+              btn.disabled = false;
+              btn.innerText = 'SIMPAN KEHADIRAN';
+              if (showSuccessToast) showToast('Kesalahan jaringan: ' + err.message, 'error');
+            }
+          );
+        } else {
+          setTimeout(() => {
+            records.forEach(rec => {
+              const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
+              if (idx >= 0) {
+                AppState.db.attendance[idx] = rec;
+              } else {
+                AppState.db.attendance.push(rec);
+              }
+            });
+            saveDbToLocalStorage();
+            btn.disabled = false;
+            btn.innerText = 'SIMPAN KEHADIRAN';
+            if (showSuccessToast) showToast('Kehadiran berhasil disimpan secara lokal!');
+            renderApp();
+          }, 300);
+        }
+      };
+
       if (window.cloudDb && window.cloudAuth?.currentUser) {
         window.saveAttendanceToCloud(records).then(() => {
           records.forEach(rec => {
@@ -1307,68 +1374,16 @@
             }
           });
           saveDbToLocalStorage();
-
-          if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run.saveAttendanceBatch(records, AppState.currentUser.fullName, AppState.currentUser.role);
-          }
-
+          syncToSpreadsheet(false);
           btn.disabled = false;
           btn.innerText = 'SIMPAN KEHADIRAN';
-          showToast(`⚡ Presensi kelas ${classVal} tersimpan via Cloud!`);
+          showToast(`⚡ Presensi kelas ${classVal} tersimpan secepat kilat!`);
           renderApp();
-        }).catch(err => {
-          console.warn("Fallback Google Script:", err);
-          fallbackSave(records, btn, classVal);
+        }).catch(() => {
+          syncToSpreadsheet(true);
         });
       } else {
-        fallbackSave(records, btn, classVal);
-      }
-    }
-
-    function fallbackSave(records, btn, classVal) {
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run
-          .withSuccessHandler(res => {
-            btn.disabled = false;
-            btn.innerText = 'SIMPAN KEHADIRAN';
-            if (res && res.success) {
-              showToast(res.message);
-              records.forEach(rec => {
-                const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
-                if (idx >= 0) {
-                  AppState.db.attendance[idx] = rec;
-                } else {
-                  AppState.db.attendance.push(rec);
-                }
-              });
-              saveDbToLocalStorage();
-              renderApp();
-            } else {
-              showToast(res ? res.error : 'Gagal menyimpan', 'error');
-            }
-          })
-          .withFailureHandler(err => {
-            btn.disabled = false;
-            btn.innerText = 'SIMPAN KEHADIRAN';
-            showToast('Kesalahan server: ' + err.message, 'error');
-          })
-          .saveAttendanceBatch(records, AppState.currentUser.fullName, AppState.currentUser.role);
-      } else {
-        setTimeout(() => {
-          records.forEach(rec => {
-            const idx = AppState.db.attendance.findIndex(a => a.studentId === rec.studentId && a.date === rec.date);
-            if (idx >= 0) {
-              AppState.db.attendance[idx] = rec;
-            } else {
-              AppState.db.attendance.push(rec);
-            }
-          });
-          saveDbToLocalStorage();
-          btn.disabled = false;
-          btn.innerText = 'SIMPAN KEHADIRAN';
-          showToast('Kehadiran berhasil disimpan secara lokal!');
-          renderApp();
-        }, 300);
+        syncToSpreadsheet(true);
       }
     }
 
@@ -2254,18 +2269,21 @@
             return;
           }
 
-          if (typeof google !== 'undefined' && google.script && google.script.run) {
+          if (isServerConnected()) {
             showToast('Mengunggah siswa ke Spreadsheet...', 'info');
-            google.script.run
-              .withSuccessHandler(res => {
+            callBackendApi(
+              'saveImportedStudents',
+              [parsedStudents, AppState.currentUser.fullName, AppState.currentUser.role],
+              (res) => {
                 if (res && res.success) {
                   showToast(res.message);
                   loadInitialData();
                 } else {
                   showToast(res ? res.error : 'Gagal impor siswa', 'error');
                 }
-              })
-              .saveImportedStudents(parsedStudents, AppState.currentUser.fullName, AppState.currentUser.role);
+              },
+              (err) => showToast('Gagal menghubungi server: ' + err.message, 'error')
+            );
           } else {
             AppState.db.students = parsedStudents;
             saveDbToLocalStorage();
@@ -2281,17 +2299,20 @@
 
     function confirmDeleteStudent(studentId, name) {
       showConfirmModal('Hapus Siswa', `Apakah Anda yakin ingin menghapus data siswa ${name}?`, () => {
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-          google.script.run
-            .withSuccessHandler(res => {
+        if (isServerConnected()) {
+          callBackendApi(
+            'deleteStudent',
+            [studentId, AppState.currentUser.fullName, AppState.currentUser.role],
+            (res) => {
               if (res && res.success) {
                 showToast(res.message);
                 loadInitialData();
               } else {
                 showToast(res ? res.error : 'Gagal menghapus siswa', 'error');
               }
-            })
-            .deleteStudent(studentId, AppState.currentUser.fullName, AppState.currentUser.role);
+            },
+            (err) => showToast('Gagal menghapus: ' + err.message, 'error')
+          );
         } else {
           AppState.db.students = AppState.db.students.filter(s => s.id !== studentId);
           saveDbToLocalStorage();
@@ -2362,17 +2383,20 @@
         wakaKesiswaanNip: cleanStr(document.getElementById('set-waka-nip').value)
       };
 
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run
-          .withSuccessHandler(res => {
+      if (isServerConnected()) {
+        callBackendApi(
+          'saveSettings',
+          [newSettings, AppState.currentUser.fullName, AppState.currentUser.role],
+          (res) => {
             if (res && res.success) {
               showToast(res.message);
               loadInitialData();
             } else {
               showToast(res ? res.error : 'Gagal menyimpan pengaturan', 'error');
             }
-          })
-          .saveSettings(newSettings, AppState.currentUser.fullName, AppState.currentUser.role);
+          },
+          (err) => showToast('Gagal menyimpan pengaturan: ' + err.message, 'error')
+        );
       } else {
         Object.assign(AppState.db.settings, newSettings);
         saveDbToLocalStorage();
