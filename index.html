@@ -1865,9 +1865,14 @@
                 </div>
               </div>
 
-              <button onclick="openPrintPreview(document.getElementById('print-class-select').value, document.getElementById('print-month-select').value)" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm transition shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2">
-                <span>Pratinjau & Cetak Dokumen</span> 🖨️
-              </button>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button onclick="openPrintPreview(document.getElementById('print-class-select').value, document.getElementById('print-month-select').value)" class="w-full py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs sm:text-sm transition shadow-lg shadow-blue-600/20 flex items-center justify-center gap-1.5">
+                  <span>Pratinjau & Cetak</span> 🖨️
+                </button>
+                <button onclick="exportClassReportExcel(document.getElementById('print-class-select').value, document.getElementById('print-month-select').value)" class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs sm:text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-1.5">
+                  <span>Unduh File Excel</span> 📥
+                </button>
+              </div>
             </div>
 
             <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
@@ -1989,6 +1994,115 @@
       const printArea = document.getElementById('printable-area');
       printArea.innerHTML = printHtml;
       window.print();
+    }
+
+    function exportClassReportExcel(classId, monthVal = 'ALL') {
+      if (typeof XLSX === 'undefined') {
+        showToast('Pustaka Excel (SheetJS) belum termuat. Periksa koneksi internet Anda.', 'error');
+        return;
+      }
+
+      const students = AppState.db.students.filter(s => s.classId === classId && s.status === 'Aktif');
+      if (students.length === 0) {
+        showToast(`Belum ada data siswa aktif di kelas ${classId} untuk diekspor.`, 'warning');
+        return;
+      }
+
+      const settings = AppState.db.settings;
+      const monthOptions = getMonthOptions(true);
+      const selectedMonthObj = monthOptions.find(m => m.value === monthVal);
+      const periodLabel = selectedMonthObj ? selectedMonthObj.label : 'Seluruh Bulan';
+      const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+      const teacherObj = AppState.db.teachers.find(t => t.assignedClass === classId) || 
+                         AppState.db.users.find(u => u.assignedClass === classId);
+      const teacherName = teacherObj ? (teacherObj.name || teacherObj.fullName) : '_______________________';
+      const teacherNip = teacherObj ? (teacherObj.nip || '-') : '-';
+
+      const rows = [
+        [settings.schoolName.toUpperCase()],
+        [`REKAPITULASI KEHADIRAN SISWA KELAS ${classId}`],
+        [`Tahun Ajaran: ${settings.academicYear} | Semester: ${settings.semester} | Periode: ${periodLabel}`],
+        [],
+        ['No', 'NIS', 'NISN', 'Nama Siswa', 'L/P', 'Hadir (H)', 'Alpha (A)', 'Izin (I)', 'Sakit (S)', 'Total Tidak Hadir', '% Kehadiran']
+      ];
+
+      let totalH = 0, totalA = 0, totalI = 0, totalS = 0;
+
+      students.forEach((s, idx) => {
+        const atts = AppState.db.attendance.filter(a => {
+          const matchStudent = a.studentId === s.id;
+          const matchMonth = (monthVal === 'ALL') || (a.date && a.date.startsWith(monthVal));
+          return matchStudent && matchMonth;
+        });
+
+        const h = atts.filter(a => a.status === 'H').length;
+        const a = atts.filter(a => a.status === 'A').length;
+        const i = atts.filter(a => a.status === 'I').length;
+        const sc = atts.filter(a => a.status === 'S').length;
+        const totalAbsen = a + i + sc;
+        const totalDays = h + totalAbsen;
+        const pct = totalDays > 0 ? Number(((h / totalDays) * 100).toFixed(1)) : 100;
+
+        totalH += h;
+        totalA += a;
+        totalI += i;
+        totalS += sc;
+
+        rows.push([
+          idx + 1,
+          s.nis,
+          s.nisn || '-',
+          s.name,
+          s.gender || '-',
+          h,
+          a,
+          i,
+          sc,
+          totalAbsen,
+          `${pct}%`
+        ]);
+      });
+
+      const grandTotalDays = totalH + totalA + totalI + totalS;
+      const avgPct = grandTotalDays > 0 ? ((totalH / grandTotalDays) * 100).toFixed(1) : '100.0';
+
+      rows.push([
+        '', '', '', 'TOTAL KESELURUHAN', '',
+        totalH, totalA, totalI, totalS, (totalA + totalI + totalS), `${avgPct}%`
+      ]);
+
+      rows.push([]);
+      rows.push(['', 'Waka Kesiswaan,', '', '', '', '', '', `Poncokusumo, ${today}`]);
+      rows.push(['', '', '', '', '', '', '', `Wali Kelas ${classId},`]);
+      rows.push([]);
+      rows.push([]);
+      rows.push(['', settings.wakaKesiswaanName, '', '', '', '', '', teacherName]);
+      rows.push(['', `NIP. ${settings.wakaKesiswaanNip}`, '', '', '', '', '', `NIP. ${teacherNip}`]);
+
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 5 },  // No
+        { wch: 14 }, // NIS
+        { wch: 15 }, // NISN
+        { wch: 32 }, // Nama Siswa
+        { wch: 6 },  // L/P
+        { wch: 10 }, // H
+        { wch: 10 }, // A
+        { wch: 10 }, // I
+        { wch: 10 }, // S
+        { wch: 18 }, // Total Tidak Hadir
+        { wch: 14 }  // % Kehadiran
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `Rekap_${classId}`);
+
+      const safePeriod = monthVal === 'ALL' ? `Semester_${settings.semester}` : monthVal;
+      const fileName = `Rekap_Kehadiran_Kelas_${classId}_${safePeriod}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+
+      showToast(`File Excel "${fileName}" berhasil diunduh!`);
     }
 
     function openPrintPreviewAIS() {
